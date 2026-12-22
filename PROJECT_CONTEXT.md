@@ -8,6 +8,8 @@ This file is the **single source of truth** for the CareerNode project. It conta
 
 ## Changelog
 
+- 2026-12-23 ? Each answer gets a spoken and written content review before manual advancement to the next question or results. Delivery confidence is separate from the content score.
+
 - 2026-12-23 ? Live browser captions appear below the webcam during recording. The submitted transcript replaces the preview after speech recognition finishes.
 
 - 2026-12-23 ? Groq requests use a 15-second SDK timeout and two retries shared across models. Set `GROQ_FALLBACK_MODELS` to a comma-separated list or leave it empty to disable fallback. Failed graph turns terminate and surface HTTP errors. Each worker reuses up to 128 successful resume analyses for one hour, keyed by user, role and resume content. Cache entries and model cooldowns reset on restart. Turn and browser timeouts are 65 and 90 seconds respectively.

@@ -34,7 +34,7 @@ class FocusTests(TestCase):
                     self.assertEqual(question, TEMPLATES[mode][2+depth].format(pool[1]))
         self.assertEqual(llm.call_count, 3)
 
-    @patch("backend.agents.evaluator_agent.call_llm", return_value="SCORE: 6\nFEEDBACK: Add detail.")
+    @patch("backend.agents.evaluator_agent.call_llm", return_value='{"score":6,"assessment":"The idea is incomplete.","improvement":"Add detail."}')
     @patch("backend.agents.interview_agent.call_llm", return_value="0")
     def test_balanced_rotation_and_scoring(self, selector, grader):
         state = dict(focus="balanced", questions=[], current_answer="Just some basic ideas")

@@ -244,19 +244,18 @@ function LiveInterviewPhase({ initialData, role, company }) {
   const { updateAfterInterview }            = useGamification()
 
   const [interviewState, setInterviewState] = useState(initialData)
-  const [messages, setMessages]             = useState([])
+  const [pendingTurn, setPendingTurn] = useState(null)
+  const review = pendingTurn?.answer_review
   const [answerError, setAnswerError] = useState(null)
   const [isSubmitting, setIsSubmitting]     = useState(false)
   const [isSpeaking, setIsSpeaking]         = useState(false)
   const [isListening, setIsListening]       = useState(false)
-  const [confidenceData, setConfidenceData] = useState(null)
   const [questionCount, setQuestionCount]   = useState(initialData?.questions?.length || 0)
   const [difficulty, setDifficulty]         = useState(initialData?.difficulty || "medium")
   const [currentQuestion, setCurrentQuestion] = useState("")
-  const [speakingDurationS, setSpeakingDurationS] = useState(30)
   const [showExitConfirm, setShowExitConfirm] = useState(false)
 
-  const prevStateRef = useRef(null)
+  const requestRef = useRef(null)
 
   const handleExitInterview = () => {
     cancelSpeech()
@@ -269,6 +268,10 @@ function LiveInterviewPhase({ initialData, role, company }) {
     if (q) {
       setCurrentQuestion(q)
       speakQuestion(q)
+    }
+    return () => {
+      requestRef.current?.abort()
+      cancelSpeech()
     }
   }, [])
 
@@ -285,20 +288,33 @@ function LiveInterviewPhase({ initialData, role, company }) {
     )
   }
 
+  const continueInterview = () => {
+    if (!pendingTurn) return
+    cancelSpeech()
+    if (pendingTurn.learning_path?.length) {
+      navigate("/results")
+      return
+    }
+    const next = pendingTurn.questions.at(-1)
+    setInterviewState(pendingTurn)
+    setQuestionCount(pendingTurn.questions.length)
+    setDifficulty(pendingTurn.difficulty || "medium")
+    setCurrentQuestion(next)
+    setPendingTurn(null)
+    speakQuestion(next)
+  }
+
   const handleTranscript = async (transcript, durationS) => {
-    if (!transcript || isSubmitting) return
+    if (!transcript || isSubmitting || pendingTurn) return
     setIsListening(false)
     setIsSubmitting(true)
     setAnswerError(null)
-    setSpeakingDurationS(durationS ?? 30)
-
     const controller = new AbortController()
+    requestRef.current = controller
     const timer = setTimeout(() => controller.abort(), 90000)
-    // Log user message
-    setMessages(prev => [...prev, { role: "user", content: transcript }])
-
     try {
-      const res = await fetch(`${API_BASE}/stream-answer`, {
+      // Keep the next question out of the displayed state until the user continues.
+      const res = await fetch(`${API_BASE}/answer`, {
         method: "POST",
         signal: controller.signal,
         headers: authHeaders({ "Content-Type": "application/json" }),
@@ -309,63 +325,21 @@ function LiveInterviewPhase({ initialData, role, company }) {
         }),
       })
       if (!res.ok) throw await interviewError(res)
+      const turn = await res.json()
+      const feedback = turn.answer_review
+      if (!feedback?.assessment || !feedback.improvement || turn.feedback?.length !== questionCount) {
+        throw new Error("No feedback was received for this answer. Please try again.")
+      }
+      setPendingTurn(turn)
+      setIsSpeaking(true)
+      speakText(turn.feedback.at(-1), undefined, () => setIsSpeaking(false))
+        .catch(() => setIsSpeaking(false))
 
-      const reader  = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = "", newState = null, aiText = ""
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-
-        const parts = buffer.split("\n\n")
-        buffer = parts.pop() ?? ""
-
-        for (const part of parts) {
-          const lines     = part.split("\n")
-          const eventLine = lines.find(l => l.startsWith("event:"))
-          const dataLine  = lines.find(l => l.startsWith("data:"))
-          if (!eventLine || !dataLine) continue
-
-          const eventType = eventLine.replace("event:", "").trim()
-          const data      = JSON.parse(dataLine.replace("data:", "").trim())
-
-          if (eventType === "meta") {
-            newState = { ...interviewState, ...data }
-            setInterviewState(newState)
-            setQuestionCount(data.questions?.length || 0)
-            setDifficulty(data.difficulty || "medium")
-
-            // Extract confidence data returned by backend
-            if (data.confidence_data && Object.keys(data.confidence_data).length) {
-              setConfidenceData(data.confidence_data)
-            }
-
-            if (data.complete) {
-              cancelSpeech()
-              const avgScore = data.scores?.reduce((a,b) => a+b, 0) / (data.scores?.length || 1)
-              updateAfterInterview([], avgScore)
-              saveToHistory({ ...newState, role, company })
-              setInterviewData(newState)
-              setTimeout(() => navigate("/results"), 2500)
-              return
-            }
-          }
-
-          if (eventType === "token") {
-            aiText += data
-          }
-
-          if (eventType === "done") {
-            if (aiText) {
-              setCurrentQuestion(aiText)
-              setMessages(prev => [...prev, { role: "ai", content: aiText }])
-              speakQuestion(aiText)
-              aiText = ""
-            }
-          }
-        }
+      if (turn.learning_path?.length) {
+        const avgScore = turn.scores.reduce((a, b) => a + b, 0) / turn.scores.length
+        updateAfterInterview([], avgScore)
+        saveToHistory({ ...turn, role, company })
+        setInterviewData(turn)
       }
     } catch (err) {
       setAnswerError(requestMessage(err))
@@ -385,7 +359,33 @@ function LiveInterviewPhase({ initialData, role, company }) {
       {/* ── LEFT PANEL — AI Interviewer ────────────────────────────── */}
       <div className="w-1/2 h-full relative" style={{ borderRight: "1px solid var(--line)", background: "var(--paper)" }}>
         {answerError && <div role="alert" className="absolute top-2 left-4 right-4 z-10" style={{ color: "var(--signal)", background: "var(--paper)" }}>{answerError}</div>}
-        <AIAvatarPanel
+        {review ? (
+          <section aria-label="Answer feedback" className="h-full flex flex-col p-6 gap-5">
+            <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-5">
+              <div className="mono" style={{ color: "var(--signal)", fontSize: 12 }}>
+                ANSWER {String(questionCount).padStart(2, "0")} / CONTENT REVIEW
+              </div>
+              <div className="flex items-baseline justify-between gap-3 flex-wrap">
+                <h2 style={{ fontSize: "clamp(24px, 3vw, 42px)", fontWeight: 700 }}>{review.verdict}</h2>
+                <span className="mono" style={{ fontSize: 22 }}>{review.score}/10</span>
+              </div>
+              <p style={{ fontSize: 18, lineHeight: 1.6 }}>{review.assessment}</p>
+              <div className="p-5" style={{ background: "var(--panel)", borderLeft: "3px solid var(--signal)" }}>
+                <div className="mono mb-2" style={{ fontSize: 12 }}>COACHING TIP</div>
+                <p style={{ fontSize: 17, lineHeight: 1.55 }}>{review.improvement}</p>
+              </div>
+              <div style={{ color: "var(--ink-soft)", lineHeight: 1.5 }}>
+                <div className="mono mb-2" style={{ fontSize: 11 }}>QUESTION</div>
+                {currentQuestion}
+              </div>
+            </div>
+            <button type="button" onClick={continueInterview}
+              className="w-full py-4 flex items-center justify-center gap-3 font-semibold"
+              style={{ background: "var(--ink)", color: "var(--paper)" }}>
+              {pendingTurn.learning_path?.length ? "View Results" : "Next Question"} <ArrowRight size={18} />
+            </button>
+          </section>
+        ) : <AIAvatarPanel
           currentQuestion={currentQuestion}
           isSpeaking={isSpeaking}
           isListening={isListening}
@@ -394,25 +394,20 @@ function LiveInterviewPhase({ initialData, role, company }) {
           difficulty={difficulty}
           role={role}
           company={company}
-        />
+        />}
       </div>
 
       {/* ── RIGHT PANEL — User Webcam ───────────────────────────────── */}
       <div className="w-1/2 h-full relative" style={{ background: "var(--panel)" }}>
-        {/* User label */}
-        <div className="absolute bottom-9 left-9 z-10 flex items-center gap-2 pointer-events-none mono"
-          style={{ fontSize: 11, color: "var(--ink)", background: "var(--paper)", border: "1px solid var(--line)", padding: "5px 12px" }}>
-          <span className="w-2 h-2" style={{ background: "var(--signal-2)" }} />
-          YOU
-        </div>
-
         <VideoInterview
           onTranscript={handleTranscript}
           isSubmitting={isSubmitting}
           isListeningMode={isListening}
-          confidenceData={confidenceData}
+          reviewing={Boolean(review)}
+          speaking={isSpeaking}
+          confidenceData={pendingTurn?.confidence_data}
           onRecordingStart={() => setIsListening(true)}
-          onRecordingStop={(d) => { setSpeakingDurationS(d); setIsListening(false) }}
+          onRecordingStop={() => setIsListening(false)}
         />
       </div>
       </div>{/* end panels row */}
@@ -455,7 +450,7 @@ function LiveInterviewPhase({ initialData, role, company }) {
               background: "currentColor",
               animation: isSpeaking ? "pulse 1s infinite" : isListening ? "ping 1s infinite" : undefined,
             }} />
-            {isSpeaking ? "AI SPEAKING" : isListening ? "LISTENING" : isSubmitting ? "EVALUATING" : "READY"}
+            {isSpeaking ? "AI SPEAKING" : isListening ? "LISTENING" : isSubmitting ? "EVALUATING" : review ? "ANSWER REVIEW" : "READY"}
           </div>
 
           {/* Exit button */}

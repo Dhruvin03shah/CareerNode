@@ -30,7 +30,7 @@ function ConfidenceGauge({ score, level, signals }) {
           </svg>
           <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
             <span style={{ fontSize: 20, fontWeight: 800, lineHeight: 1, color: FM.ink }}>{score}</span>
-            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 8, color: FM.inkFaint, letterSpacing: ".1em" }}>SCORE</span>
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 8, color: FM.inkFaint, letterSpacing: ".1em" }}>VOICE</span>
           </div>
         </div>
 
@@ -110,6 +110,8 @@ function AudioWaveform({ isRecording }) {
 // ── Main component ───────────────────────────────────────────────────────────
 export default function VideoInterview({
   onTranscript,
+  reviewing = false,
+  speaking = false,
   isSubmitting,
   isListeningMode,          // true when AI finished speaking → user should speak
   confidenceData,           // {confidence_score, level, signals}
@@ -153,10 +155,10 @@ export default function VideoInterview({
 
   // Auto-start recording when it's the user's turn
   useEffect(() => {
-    if (isListeningMode && !isRecording && !isProcessing && !isSubmitting) {
+    if (isListeningMode && !speaking && !reviewing && !isRecording && !isProcessing && !isSubmitting) {
       startRecording()
     }
-  }, [isListeningMode])
+  }, [isListeningMode, reviewing, speaking])
 
   // Show confidence panel whenever new data arrives
   useEffect(() => {
@@ -388,9 +390,9 @@ export default function VideoInterview({
       </AnimatePresence>
 
       {/* Control button */}
-      <button
+      {!reviewing && <button
         type="button"
-        disabled={isProcessing || isSubmitting}
+        disabled={speaking || isProcessing || isSubmitting}
         onClick={isRecording ? stopRecording : startRecording}
         className="w-full py-4 font-semibold text-sm flex items-center justify-center gap-2 transition-all"
         style={{ background: btnBg, color: FM.paper, border: "none", cursor: (isProcessing || isSubmitting) ? "not-allowed" : "pointer" }}
@@ -404,11 +406,11 @@ export default function VideoInterview({
         ) : (
           <><Mic size={16} /> Start Speaking</>
         )}
-      </button>
+      </button>}
 
       {/* Confidence meter */}
       <AnimatePresence>
-        {showConfidence && confidenceData && (
+        {reviewing && showConfidence && confidenceData && (
           <ConfidenceGauge
             score={confidenceData.confidence_score ?? 0}
             level={confidenceData.level ?? "Low"}

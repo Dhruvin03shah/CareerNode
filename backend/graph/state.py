@@ -15,6 +15,7 @@ class State(TypedDict, total=False):
     role: str
     company: str
     focus: str            # interview focus: balanced|technical|system_design|behavioral|problem_solving
+    answer_review: dict
     question_focus: str   # active category within the selected interview
     ats_data: dict
 

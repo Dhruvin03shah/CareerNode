@@ -115,6 +115,7 @@ async def submit_answer(request: AnswerRequest, current_user: dict = Depends(get
     answers.append(request.answer)
     current_state["answers"]        = answers
     current_state["current_answer"] = request.answer
+    current_state["speaking_duration_s"] = request.speaking_duration_s
     result = await _run_turn(current_state)
     return result
 
@@ -151,6 +152,7 @@ async def stream_answer(request: AnswerRequest, current_user: dict = Depends(get
     async def event_stream():
         # ── Meta event — full state snapshot for the frontend ────────
         meta = {
+            "answer_review": new_state.get("answer_review"),
             "scores":               new_state.get("scores", []),
             "questions":            new_state.get("questions", []),
             "current_question":     new_state.get("current_question", ""),

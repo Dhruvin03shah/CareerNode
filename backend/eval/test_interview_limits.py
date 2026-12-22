@@ -200,3 +200,27 @@ class InterviewTests(unittest.TestCase):
             with self.assertRaises(llm.InterviewError):
                 next(stream)
             create.assert_called_once()
+
+    def test_content_review_through_final_answer(self):
+        self.replies = SUCCESS.copy()
+        state = self.start().json()
+        with patch("backend.agents.learning_agent.save_interview"):
+            for i in range(10):
+                self.replies.append(json.dumps(dict(score=3, assessment=f"Error {i}", improvement="Check duplicates.")))
+                if i == 9:
+                    self.replies.append("- Practice array problems.")
+                response = self.api.post("/answer", json=dict(state=state, answer="An example answer", speaking_duration_s=6))
+                self.assertEqual(response.status_code, 200, response.text)
+                state = response.json()
+                self.assertEqual(len(state["feedback"]), i+1)
+                self.assertIn(f"Error {i}", state["feedback"][-1])
+                self.assertEqual(state["answer_review"]["verdict"], "Needs work")
+                self.assertEqual(state["answer_review"]["score"], 3)
+                self.assertEqual(state["confidence_data"]["wpm"], 30)
+                self.assertEqual(bool(state.get("learning_path")), i == 9)
+
+    def test_incomplete_review_never_invents_score(self):
+        self.replies = SUCCESS + ['{"score":8}']
+        response = self.api.post("/answer", json=dict(state=self.start().json(), answer="A response"))
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("evaluation", response.json()["detail"])
