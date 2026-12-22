@@ -15,6 +15,54 @@ from backend.tools.logger import log_agent
 from backend.resume.resume_rag import build_resume_index, retrieve_resume_context
 
 
+# Maps the frontend focus id → (display name, allowed sub-areas). When a
+# focus other than "balanced" is chosen, EVERY question must stay within it.
+FOCUS_MAP = {
+    "technical": ("Technical Deep-Dive", [
+        "Core CS / ML fundamentals applied in practice",
+        "Deep Learning / NLP internals",
+        "SQL / data analysis & pipelines",
+        "Hands-on implementation details of their tools & projects",
+    ]),
+    "system_design": ("System Design", [
+        "High-level architecture & component design",
+        "Scalability, load, caching & data storage choices",
+        "Trade-offs, bottlenecks & failure handling",
+        "Designing a real system related to their experience",
+    ]),
+    "behavioral": ("Behavioral", [
+        "Leadership, ownership & initiative",
+        "Teamwork, collaboration & conflict resolution",
+        "Communication & stakeholder management",
+        "Handling failure, feedback & ambiguity (STAR method)",
+    ]),
+    "problem_solving": ("Problem Solving", [
+        "Algorithms & data structures",
+        "Time / space complexity reasoning",
+        "Breaking down and solving novel problems",
+        "Edge cases & optimization under constraints",
+    ]),
+}
+
+
+def _focus_directive(state: dict):
+    """Returns (topic_areas_override_or_None, directive_text)."""
+    focus = state.get("focus", "balanced")
+    entry = FOCUS_MAP.get(focus)
+    if not entry:
+        return None, ""   # balanced → keep the default broad topic areas
+    name, areas = entry
+    topic_areas = "\n".join(f"- {a}" for a in areas)
+    directive = (
+        f"PRIMARY FOCUS — {name}:\n"
+        f"This interview is deliberately focused on {name}. EVERY question you ask — the opening question, "
+        f"follow-ups, and any topic switches — MUST stay strictly within {name}. Do NOT drift into unrelated "
+        f"areas (e.g. don't ask coding/algorithm questions in a Behavioral interview, or vice-versa). "
+        f"Draw only from these sub-areas:\n{topic_areas}\n"
+    )
+    return topic_areas, directive
+
+
 def build_interview_prompt(state: dict) -> str:
     """Build the LLM prompt for the next interview question based on current state."""
     skills          = state.get("skills", [])
@@ -66,6 +114,11 @@ def build_interview_prompt(state: dict) -> str:
         "- Behavioral / communication"
     )
 
+    # ── Focus constraint (overrides the broad topic list when set) ────
+    focus_topics, focus_directive = _focus_directive(state)
+    if focus_topics:
+        topic_areas = focus_topics
+
     if last_answer:
         last_question = questions[-1] if questions else ""
 
@@ -98,6 +151,7 @@ Decision rules:
 
         prompt = f"""You are an expert, conversational AI technical interviewer for a {role} role at {company}.
 
+{focus_directive}
 The candidate just answered this:
 Question: {last_question}
 Candidate's Answer: {last_answer}
@@ -139,9 +193,10 @@ Return ONLY your response to the candidate. Nothing else."""
 
 Your task is to warmly welcome the candidate and ask the very first interview question.
 
+{focus_directive}
 IMPORTANT RULES:
 1. Start with a brief, warm, professional greeting. Introduce yourself as their AI interviewer for the {role} role at {company}.
-2. Smoothly transition into the first {difficulty}-level interview question.
+2. Smoothly transition into the first {difficulty}-level interview question{', which must fall within the PRIMARY FOCUS above' if focus_directive else ''}.
 3. The question MUST be relevant to the candidate's skills and directly reference one of their listed projects or experiences.
 4. Ask a decision-based or implementation-specific question ("Why did you use X for Y?"), not a generic definition.
 5. Keep the total response clear and concise (max 4-5 lines).

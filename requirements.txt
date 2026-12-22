@@ -1,3 +1,5 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0+cpu
 fastapi
 uvicorn
 langgraph
@@ -5,6 +7,9 @@ pydantic
 psycopg2-binary
 python-dotenv
 groq
+sarvamai
 sentence-transformers
 faiss-cpu
 numpy
+PyJWT
+bcrypt

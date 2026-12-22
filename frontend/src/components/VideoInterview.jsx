@@ -2,59 +2,50 @@ import { useState, useRef, useEffect, useCallback } from "react"
 import Webcam from "react-webcam"
 import { motion, AnimatePresence } from "framer-motion"
 import { Mic, MicOff, Loader2, Video, VideoOff, AlertCircle } from "lucide-react"
+import { API_BASE, authHeaders } from "../lib/api"
+
+// Field Manual palette
+const FM = { paper: "#F3EFE6", panel: "#ECE6D8", ink: "#16140E", inkSoft: "#5E5849", inkFaint: "#8A8371", line: "#CFC7B4", signal: "#D8482E", signal2: "#22405E" }
 
 // ── Confidence Gauge ─────────────────────────────────────────────────────────
 function ConfidenceGauge({ score, level, signals }) {
-  const color =
-    level === "High" ? "#10b981" :
-    level === "Medium" ? "#f59e0b" : "#ef4444"
-
-  const trackColor =
-    level === "High" ? "rgba(16,185,129,0.15)" :
-    level === "Medium" ? "rgba(245,158,11,0.15)" : "rgba(239,68,68,0.15)"
-
+  const color = level === "High" ? FM.signal2 : level === "Medium" ? FM.inkSoft : FM.signal
   const circumference = 2 * Math.PI * 36
   const offset = circumference - (score / 100) * circumference
 
   return (
-    <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
-      className="bg-slate-900/90 border border-slate-700/60 rounded-2xl p-4 space-y-3 shadow-xl backdrop-blur-sm">
-      <div className="flex items-center gap-3">
+    <motion.div initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }}
+      style={{ background: FM.panel, border: `1px solid ${FM.line}`, padding: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
         {/* Circular gauge */}
-        <div className="relative w-20 h-20 shrink-0">
-          <svg viewBox="0 0 80 80" className="w-full h-full -rotate-90">
-            <circle cx="40" cy="40" r="36" fill="none" stroke={trackColor} strokeWidth="7" />
+        <div style={{ position: "relative", width: 76, height: 76, flexShrink: 0 }}>
+          <svg viewBox="0 0 80 80" width="100%" height="100%" style={{ transform: "rotate(-90deg)" }}>
+            <circle cx="40" cy="40" r="36" fill="none" stroke={FM.line} strokeWidth="6" />
             <motion.circle cx="40" cy="40" r="36" fill="none"
-              stroke={color} strokeWidth="7" strokeLinecap="round"
+              stroke={color} strokeWidth="6" strokeLinecap="butt"
               strokeDasharray={circumference}
               animate={{ strokeDashoffset: offset }}
-              transition={{ duration: 0.8, ease: "easeOut" }}
-              style={{ filter: `drop-shadow(0 0 6px ${color})` }} />
+              transition={{ duration: 0.8, ease: "easeOut" }} />
           </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className="text-lg font-black leading-none" style={{ color }}>{score}</span>
-            <span className="text-[9px] text-slate-400 font-medium uppercase tracking-wide">Score</span>
+          <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+            <span style={{ fontSize: 20, fontWeight: 800, lineHeight: 1, color: FM.ink }}>{score}</span>
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 8, color: FM.inkFaint, letterSpacing: ".1em" }}>SCORE</span>
           </div>
         </div>
 
         {/* Level + top signal */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 mb-1">
-            <span className="text-xs font-bold px-2 py-0.5 rounded-full" style={{
-              background: trackColor, color
-            }}>{level} Confidence</span>
-          </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 10, letterSpacing: ".08em", padding: "4px 9px", border: `1px solid ${color}`, color, textTransform: "uppercase" }}>{level} Confidence</span>
           {signals?.slice(0, 2).map((sig, i) => (
-            <p key={i} className="text-[11px] text-slate-400 leading-snug truncate">{sig}</p>
+            <p key={i} style={{ fontSize: 11, color: FM.inkSoft, lineHeight: 1.4, margin: "6px 0 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sig}</p>
           ))}
         </div>
       </div>
 
-      {/* Bar breakdown */}
       {signals?.length > 2 && (
-        <div className="space-y-1 pt-1 border-t border-slate-700/50">
+        <div style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${FM.line}` }}>
           {signals.slice(2).map((sig, i) => (
-            <p key={i} className="text-[10px] text-slate-500 leading-snug">• {sig}</p>
+            <p key={i} style={{ fontSize: 10.5, color: FM.inkFaint, lineHeight: 1.5, margin: 0 }}>— {sig}</p>
           ))}
         </div>
       )}
@@ -83,15 +74,15 @@ function RecordingTimer({ isRecording, maxSeconds = 60 }) {
   const fmt = (s) => `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`
 
   return (
-    <div className="space-y-1">
-      <div className="flex justify-between text-xs">
-        <span className={`font-mono font-bold ${overLimit ? "text-rose-400 animate-pulse" : "text-white"}`}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontFamily: "'JetBrains Mono', monospace", fontSize: 11 }}>
+        <span style={{ fontWeight: 700, color: overLimit ? FM.signal : FM.ink }} className={overLimit ? "animate-pulse" : ""}>
           {fmt(elapsed)}
         </span>
-        <span className="text-slate-500">{fmt(maxSeconds)} max</span>
+        <span style={{ color: FM.inkFaint }}>{fmt(maxSeconds)} MAX</span>
       </div>
-      <div className="h-1 rounded-full bg-slate-700 overflow-hidden">
-        <motion.div className={`h-full rounded-full ${overLimit ? "bg-rose-500" : "bg-emerald-500"}`}
+      <div style={{ height: 3, background: FM.line, overflow: "hidden" }}>
+        <motion.div style={{ height: "100%", background: overLimit ? FM.signal : FM.ink }}
           animate={{ width: `${pct}%` }} transition={{ duration: 0.5 }} />
       </div>
     </div>
@@ -104,7 +95,7 @@ function AudioWaveform({ isRecording }) {
     <div className="flex items-center gap-[3px] h-6">
       {Array.from({length: 12}).map((_, i) => (
         <motion.div key={i}
-          className="w-[3px] rounded-full bg-emerald-400"
+          style={{ width: 3, background: FM.signal2 }}
           animate={isRecording
             ? { height: ["6px", `${6 + Math.random()*16}px`, "6px"] }
             : { height: "3px" }}
@@ -227,7 +218,7 @@ export default function VideoInterview({
         form.append("audio", blob, filename)
 
         try {
-          const res = await fetch("http://127.0.0.1:8000/speech-to-text", { method: "POST", body: form })
+          const res = await fetch(`${API_BASE}/speech-to-text`, { method: "POST", headers: authHeaders(), body: form })
           if (!res.ok) throw new Error("STT failed")
           const data = await res.json()
           
@@ -285,16 +276,12 @@ export default function VideoInterview({
     ? "AI is evaluating…"
     : "Start Speaking"
 
-  const btnColor = isRecording
-    ? "bg-rose-600 hover:bg-rose-500 border-rose-500 shadow-rose-500/30"
-    : isProcessing || isSubmitting
-    ? "bg-slate-700 border-slate-600 cursor-not-allowed"
-    : "bg-emerald-600 hover:bg-emerald-500 border-emerald-500 shadow-emerald-500/30"
+  const btnBg = isRecording ? FM.signal : (isProcessing || isSubmitting) ? FM.inkFaint : FM.ink
 
   return (
-    <div className="h-full flex flex-col gap-4 p-4">
+    <div className="h-full flex flex-col gap-4 p-6">
       {/* Webcam feed */}
-      <div className="relative flex-1 rounded-2xl overflow-hidden bg-black border border-slate-700/60 shadow-2xl shadow-black/60 min-h-0">
+      <div className="relative flex-1 overflow-hidden min-h-0" style={{ border: `1px solid ${FM.line}`, background: "#000" }}>
         {videoEnabled ? (
           <Webcam
             ref={webcamRef}
@@ -304,9 +291,9 @@ export default function VideoInterview({
             style={{ minHeight: "100%" }}
           />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center gap-3 text-slate-600 bg-slate-950">
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3" style={{ color: FM.inkFaint, background: FM.panel }}>
             <VideoOff size={40} />
-            <span className="text-sm">Camera off</span>
+            <span className="mono" style={{ fontSize: 11 }}>CAMERA OFF</span>
           </div>
         )}
 
@@ -314,10 +301,11 @@ export default function VideoInterview({
         <AnimatePresence>
           {isRecording && (
             <motion.div initial={{opacity:0,scale:0.8}} animate={{opacity:1,scale:1}} exit={{opacity:0}}
-              className="absolute top-3 left-3 flex items-center gap-2 bg-rose-600/90 backdrop-blur-sm px-3 py-1.5 rounded-full shadow-lg">
-              <motion.span className="w-2 h-2 rounded-full bg-white"
+              className="absolute top-3 left-3 flex items-center gap-2 px-3 py-1.5"
+              style={{ background: FM.signal, color: FM.paper }}>
+              <motion.span className="w-2 h-2" style={{ background: FM.paper }}
                 animate={{opacity:[1,0,1]}} transition={{duration:1,repeat:Infinity}} />
-              <span className="text-xs font-bold text-white tracking-wide">REC</span>
+              <span className="mono" style={{ fontSize: 11, fontWeight: 700 }}>REC</span>
             </motion.div>
           )}
         </AnimatePresence>
@@ -326,7 +314,8 @@ export default function VideoInterview({
         <button
           type="button"
           onClick={() => setVideoEnabled(v => !v)}
-          className="absolute top-3 right-3 p-2 bg-black/60 hover:bg-black/80 rounded-full text-white backdrop-blur-sm transition-colors border border-white/10"
+          className="absolute top-3 right-3 p-2 transition-colors"
+          style={{ background: "rgba(243,239,230,0.9)", color: FM.ink, border: `1px solid ${FM.line}` }}
         >
           {videoEnabled ? <Video size={14} /> : <VideoOff size={14} />}
         </button>
@@ -335,10 +324,9 @@ export default function VideoInterview({
         <AnimatePresence>
           {isListeningMode && !isRecording && !isProcessing && (
             <motion.div initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}}
-              className="absolute inset-0 border-2 border-emerald-500 rounded-2xl pointer-events-none"
-              style={{ boxShadow: "0 0 30px rgba(16,185,129,0.3) inset" }}>
-              <motion.div className="absolute inset-0 border-2 border-emerald-400 rounded-2xl"
-                animate={{ opacity: [0.6, 0, 0.6] }} transition={{ duration: 1.5, repeat: Infinity }} />
+              className="absolute inset-0 pointer-events-none" style={{ border: `2px solid ${FM.signal2}` }}>
+              <motion.div className="absolute inset-0" style={{ border: `2px solid ${FM.signal2}` }}
+                animate={{ opacity: [0.7, 0, 0.7] }} transition={{ duration: 1.5, repeat: Infinity }} />
             </motion.div>
           )}
         </AnimatePresence>
@@ -347,7 +335,8 @@ export default function VideoInterview({
         <AnimatePresence>
           {isRecording && (
             <motion.div initial={{opacity:0,y:8}} animate={{opacity:1,y:0}} exit={{opacity:0,y:8}}
-              className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-black/70 backdrop-blur-sm px-4 py-2 rounded-full border border-emerald-500/30">
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 px-4 py-2"
+              style={{ background: "rgba(243,239,230,0.92)", border: `1px solid ${FM.line}` }}>
               <AudioWaveform isRecording={isRecording} />
             </motion.div>
           )}
@@ -367,12 +356,12 @@ export default function VideoInterview({
       <AnimatePresence>
         {micError && (
           <motion.div initial={{opacity:0,y:4}} animate={{opacity:1,y:0}} exit={{opacity:0,y:4}}
-            className="flex items-start gap-2 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2.5">
-            <AlertCircle size={14} className="text-rose-400 mt-0.5 shrink-0" />
+            className="flex items-start gap-2 px-3 py-2.5" style={{ background: FM.paper, border: `1px solid ${FM.signal}` }}>
+            <AlertCircle size={14} style={{ color: FM.signal, marginTop: 2, flexShrink: 0 }} />
             <div className="flex-1 min-w-0">
-              <p className="text-xs text-rose-300 leading-snug">{micError}</p>
-              <button onClick={retryRecording} className="mt-1 text-xs text-rose-400 hover:text-rose-300 underline underline-offset-2">
-                Try again
+              <p style={{ fontSize: 12, color: FM.inkSoft, lineHeight: 1.4, margin: 0 }}>{micError}</p>
+              <button onClick={retryRecording} className="uline mono" style={{ marginTop: 4, fontSize: 11, color: FM.signal, background: "transparent", border: 0, cursor: "pointer" }}>
+                TRY AGAIN
               </button>
             </div>
           </motion.div>
@@ -384,10 +373,11 @@ export default function VideoInterview({
         type="button"
         disabled={isProcessing || isSubmitting}
         onClick={isRecording ? stopRecording : startRecording}
-        className={`w-full py-3.5 rounded-2xl border font-semibold text-sm text-white transition-all shadow-lg flex items-center justify-center gap-2 ${btnColor}`}
+        className="w-full py-4 font-semibold text-sm flex items-center justify-center gap-2 transition-all"
+        style={{ background: btnBg, color: FM.paper, border: "none", cursor: (isProcessing || isSubmitting) ? "not-allowed" : "pointer" }}
       >
         {isProcessing ? (
-          <><Loader2 size={16} className="animate-spin" /> Processing Audio…</>
+          <><Loader2 size={16} className="animate-spin" /> Processing audio…</>
         ) : isRecording ? (
           <><MicOff size={16} /> Stop &amp; Submit Answer</>
         ) : isSubmitting ? (

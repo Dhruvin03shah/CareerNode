@@ -59,6 +59,79 @@ def extract_resume_text(file_bytes: bytes, filename: str) -> str:
             raise ValueError(f"Unsupported file format: {e}")
 
 
+# ── 1b. RESUME VALIDATION (gate before the expensive pipeline) ─────────────────
+
+_RESUME_CHECK_PROMPT = """You are a strict document classifier for a resume-based interview tool.
+
+Decide whether the text below is ONE PERSON'S professional RESUME or CV — a document
+whose primary purpose is to present that individual's own work experience, education,
+skills, and contact details to a potential employer.
+
+The following are NOT resumes (answer NO for all of them):
+- Presentations, pitch decks, or hackathon/project slides (e.g. "Problem Statement",
+  "Idea Title", "Technical Approach", "Feasibility", "Impact", "Team ID", "Team Name")
+- Reports, essays, articles, research papers, or documentation
+- Cover letters, invoices, forms, certificates, or notes
+- Blank, near-empty, or random text
+
+Answer with EXACTLY one word as the very first token of your reply:
+YES  → it is clearly one person's resume / CV
+NO   → it is anything else, or you are unsure
+
+Text:
+\"\"\"
+{text}
+\"\"\"
+
+Answer:"""
+
+# Substrings the LLM tool returns only when the Groq API itself failed (see tools/llm.py)
+_LLM_FALLBACK_MARKERS = ("FALLBACK", "DUMMY RESPONSE")
+
+
+def validate_is_resume(resume_text: str, call_llm_fn) -> tuple[bool, str]:
+    """
+    Two-stage gate so the LLM interview pipeline is never wasted on non-resumes.
+
+    Stage 1 (ZERO API): a blank or too-short document is rejected instantly.
+    Stage 2 (1 cheap call): the model must AUTHORIZE (answer YES) that it's a resume.
+
+    Fail-CLOSED on ambiguity: anything that isn't a clear YES is rejected — a pitch
+    deck or report that confuses the model should not slip into the interview.
+    The only fail-OPEN case is a genuine Groq API outage (detected via the fallback
+    string), so a transient outage never blocks a legitimate resume.
+
+    Returns (ok, reason); `reason` is the user-facing message when ok is False.
+    """
+    text = (resume_text or "").strip()
+    words = text.split()
+    _reject = "Resume not detected — this file doesn't look like a resume. Please upload your resume (PDF or TXT) so we can tailor the interview to you."
+
+    # ── Stage 1 — cheap heuristic, no API spent on blank/garbage uploads ──
+    if len(text) < 60 or len(words) < 20:
+        log_info("ResumeValidator", "Rejected: document blank/too short (no API used)")
+        return False, "Resume not detected — the uploaded document looks blank or too short. Please upload a valid resume (PDF or TXT)."
+
+    # ── Stage 2 — model must explicitly authorize with YES ──
+    try:
+        raw = (call_llm_fn(_RESUME_CHECK_PROMPT.format(text=text[:2000])) or "").strip()
+        upper = raw.upper()
+        log_info("ResumeValidator", f"Classifier said: {raw[:24]!r}")
+
+        # Real API outage → fail open (don't block a legit resume on infra failure)
+        if any(m in upper for m in _LLM_FALLBACK_MARKERS):
+            log_error("ResumeValidator", "LLM fallback detected — allowing through")
+            return True, ""
+
+        first = upper.replace(".", " ").replace(",", " ").replace("!", " ").split()
+        is_yes = bool(first) and first[0] == "YES"
+        return (True, "") if is_yes else (False, _reject)
+    except Exception as e:
+        # Unexpected error in the call itself → fail open
+        log_error("ResumeValidator", f"Classification errored, allowing through: {e}")
+        return True, ""
+
+
 # ── 2. STRUCTURED PARSING ──────────────────────────────────────────────────────
 
 _STRUCTURED_RESUME_SKELETON = {

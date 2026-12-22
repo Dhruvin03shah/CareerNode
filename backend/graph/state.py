@@ -12,6 +12,7 @@ class State(TypedDict, total=False):
     resume_feedback: str
     role: str
     company: str
+    focus: str            # interview focus: balanced|technical|system_design|behavioral|problem_solving
     ats_data: dict
 
     # ── Interview Arrays (operator.add = append-only via agents) ─

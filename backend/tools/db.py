@@ -6,9 +6,6 @@ from dotenv import load_dotenv
 env_path = os.path.join(os.getcwd(), ".env")
 load_dotenv(env_path)
 
-# Ensure the correct DB password is used:
-os.environ["DB_PASSWORD"] = "Dhruvinshah@03"
-
 def get_connection(dbname=None):
     try:
         # Default to the target DB, or override with dbname parameter (like 'postgres' for setup)
@@ -16,7 +13,7 @@ def get_connection(dbname=None):
         conn = psycopg2.connect(
             dbname=target_db,
             user=os.getenv("DB_USER", "postgres"),
-            password=os.getenv("DB_PASSWORD", "Dhruvinshah@03"),
+            password=os.getenv("DB_PASSWORD"),
             host=os.getenv("DB_HOST", "localhost"),
             port=os.getenv("DB_PORT", "5432")
         )
@@ -71,6 +68,15 @@ def setup_database():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id SERIAL PRIMARY KEY,
+                    email VARCHAR(255) UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    name VARCHAR(255),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
             conn.commit()
     except Exception as e:
         print(f"Error setting up table: {e}")
@@ -109,6 +115,57 @@ def save_interview(state: dict):
         conn.close()
 
 import json
+
+
+# ── User / auth persistence ─────────────────────────────────────────
+def get_user_by_email(email: str):
+    """Returns a dict {id, email, password_hash, name} or None."""
+    setup_database()
+    conn = get_connection()
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, email, password_hash, name FROM users WHERE LOWER(email) = LOWER(%s)",
+                (email,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return {"id": row[0], "email": row[1], "password_hash": row[2], "name": row[3]}
+    except Exception as e:
+        print(f"Error fetching user: {e}")
+        return None
+    finally:
+        conn.close()
+
+
+def create_user(email: str, password_hash: str, name: str):
+    """Inserts a new user and returns {id, email, name}, or None on failure/duplicate."""
+    setup_database()
+    conn = get_connection()
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO users (email, password_hash, name) VALUES (%s, %s, %s) RETURNING id",
+                (email, password_hash, name),
+            )
+            new_id = cur.fetchone()[0]
+            conn.commit()
+            return {"id": new_id, "email": email, "name": name}
+    except psycopg2.errors.UniqueViolation:
+        conn.rollback()
+        return None
+    except Exception as e:
+        print(f"Error creating user: {e}")
+        conn.rollback()
+        return None
+    finally:
+        conn.close()
+
 
 def save_resume_evaluation(user_id: int, role: str, ats_data: dict):
     setup_database()

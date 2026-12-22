@@ -27,3 +27,5 @@ test_run.py
 test_stream.py
 scratch.py
 output.txt
+COPY_THESE_CREDENTIALS.txt
+DATABASE_CREDENTIALS_TEMPLATE.md

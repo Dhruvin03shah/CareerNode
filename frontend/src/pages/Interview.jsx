@@ -5,40 +5,24 @@ import { useGamification } from "../context/GamificationContext"
 import { useAuth } from "../context/AuthContext"
 import { Input } from "../components/ui/Input"
 import { Button } from "../components/ui/Button"
-import { Bot, FileText, Briefcase, Building2, CheckCircle2, Trash2, Building, Loader2 } from "lucide-react"
+import { Bot, FileText, Briefcase, Building2, CheckCircle2, Trash2, Loader2, UploadCloud, Sparkles, ArrowRight, ArrowLeft, X, Target, Layers, Code2, Network, Users, Puzzle, LogOut, AlertTriangle } from "lucide-react"
 import { motion, AnimatePresence } from "framer-motion"
 import AIAvatarPanel, { speakText, cancelSpeech } from "../components/AIAvatarPanel"
 import VideoInterview from "../components/VideoInterview"
 import ATSReviewPhase from "../components/ATSReviewPhase"
+import { API_BASE, authHeaders } from "../lib/api"
+import "../styles/theme.css"
 
 const CACHE_KEY = (email) => `careernode_profile_${email ?? "guest"}`
 
-const COMPANY_LOGOS = {
-  none: () => (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-7 h-7">
-      <circle cx="12" cy="12" r="10"/>
-      <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-    </svg>
-  ),
-  amazon:    () => <img src="/logos/amazon.webp"   alt="Amazon"    className="w-7 h-7 object-contain" />,
-  google:    () => <img src="/logos/google.jpg"    alt="Google"    className="w-7 h-7 object-contain" />,
-  microsoft: () => (
-    <svg viewBox="0 0 24 24" className="w-7 h-7" fill="currentColor">
-      <path d="M11.4 11.4H0V0h11.4v11.4z" fill="#F25022"/>
-      <path d="M24 11.4H12.6V0H24v11.4z" fill="#7FBA00"/>
-      <path d="M11.4 24H0V12.6h11.4V24z" fill="#00A4EF"/>
-      <path d="M24 24H12.6V12.6H24V24z" fill="#FFB900"/>
-    </svg>
-  ),
-  meta: () => <img src="/logos/meta.png" alt="Meta" className="w-7 h-7 object-contain" />,
-}
-
-const COMPANY_PRESETS = [
-  { id: "none",      label: "Any",       hint: "Balanced mix of topics" },
-  { id: "amazon",    label: "Amazon",    hint: "Leadership principles + practical systems" },
-  { id: "google",    label: "Google",    hint: "Algorithms + depth of reasoning" },
-  { id: "microsoft", label: "Microsoft", hint: "System design + product thinking" },
-  { id: "meta",      label: "Meta",      hint: "Scale + ML/data focus" },
+// Interview focus — actually steers what the AI asks (folded into the
+// role context sent to the backend, so it changes the generated questions).
+const FOCUS_OPTIONS = [
+  { id: "balanced",        label: "Balanced",     icon: Layers,  hint: "A well-rounded mix of technical, behavioral & problem-solving questions" },
+  { id: "technical",       label: "Technical",    icon: Code2,   hint: "Deep dive into core concepts, tools & hands-on implementation" },
+  { id: "system_design",   label: "System Design",icon: Network, hint: "Architecture, scalability, trade-offs & real-world design" },
+  { id: "behavioral",      label: "Behavioral",   icon: Users,   hint: "Leadership, teamwork & communication using the STAR method" },
+  { id: "problem_solving", label: "Problem Solving", icon: Puzzle, hint: "Algorithms, data structures & reasoning under pressure" },
 ]
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -46,13 +30,16 @@ const COMPANY_PRESETS = [
 // ────────────────────────────────────────────────────────────────────────────
 function SetupPhase({ onStart }) {
   const { user } = useAuth()
+  const navigate = useNavigate()
   const [savedProfile, setSavedProfile]       = useState(null)
   const [resumeFile, setResumeFile]           = useState(null)
   const [role, setRole]                       = useState("")
   const [company, setCompany]                 = useState("")
-  const [selectedCompany, setSelectedCompany] = useState("none")
+  const [selectedFocus, setSelectedFocus]     = useState("balanced")
   const [isStarting, setIsStarting]           = useState(false)
   const [error, setError]                     = useState(null)
+  const [dragActive, setDragActive]           = useState(false)
+  const fileInputRef                          = useRef(null)
 
   useEffect(() => {
     if (!user?.email) return
@@ -72,127 +59,168 @@ function SetupPhase({ onStart }) {
     if (!role || !company || (!savedProfile && !resumeFile)) return
     setIsStarting(true); setError(null)
 
-    const preset = COMPANY_PRESETS.find(p => p.id === selectedCompany)
-    const companyHint = preset?.id !== "none" ? preset.label : company
-
     const formData = new FormData()
     formData.append("role", role)
-    formData.append("company", companyHint)
+    formData.append("company", company)
+    formData.append("focus", selectedFocus)   // steers question topics on the backend
     if (resumeFile) formData.append("resume", resumeFile)
     else formData.append("resume_text", savedProfile.resume_text)
 
     try {
-      const res = await fetch("http://127.0.0.1:8000/run", { method: "POST", body: formData })
-      if (!res.ok) throw new Error("Backend error")
+      const res = await fetch(`${API_BASE}/run`, { method: "POST", headers: authHeaders(), body: formData })
+      if (!res.ok) {
+        // Surface the backend's reason (e.g. "not a resume", "blank document") instead of a generic error
+        let detail = "Something went wrong. Please try again."
+        try {
+          const body = await res.json()
+          if (typeof body.detail === "string") detail = body.detail
+        } catch { /* non-JSON error body */ }
+        // A rejected upload should let the user pick a different file
+        if (res.status === 422) { setResumeFile(null); if (fileInputRef.current) fileInputRef.current.value = "" }
+        throw new Error(detail)
+      }
       const data = await res.json()
       if (data.resume_text && user?.email) {
         localStorage.setItem(CACHE_KEY(user.email), JSON.stringify({ resume_text: data.resume_text, role, company }))
       }
-      onStart(data, role, companyHint)
-    } catch {
-      setError("Cannot connect to backend. Is the FastAPI server running on port 8000?")
+      onStart(data, role, company)
+    } catch (err) {
+      setError(err?.message === "Failed to fetch"
+        ? "Cannot connect to backend. Is the FastAPI server running on port 8000?"
+        : (err?.message || "Something went wrong. Please try again."))
     } finally {
       setIsStarting(false)
     }
   }
 
+  const selectedFocusOpt = FOCUS_OPTIONS.find(f => f.id === selectedFocus)
+  const canStart = role && company && (savedProfile || resumeFile)
+
+  const handleDrop = (e) => {
+    e.preventDefault(); setDragActive(false)
+    const f = e.dataTransfer.files?.[0]
+    if (f && /\.(pdf|txt)$/i.test(f.name)) setResumeFile(f)
+  }
+
   return (
-    <div className="min-h-screen bg-[#080b14] flex items-center justify-center p-6">
-      <motion.div initial={{opacity:0,y:20}} animate={{opacity:1,y:0}}
-        className="w-full max-w-xl space-y-6">
-        {/* Header */}
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-400 text-sm font-medium mb-2">
-            <span className="w-2 h-2 rounded-full bg-violet-500 animate-pulse" />
-            Video Interview Mode
-          </div>
-          <h1 className="text-3xl font-black text-white">Configure Your Session</h1>
-          <p className="text-slate-400">Voice-only · Full-screen · AI adaptive interviewing</p>
+    <div className="fm" style={{ display: "block", minHeight: "100vh" }}>
+      {/* Topbar */}
+      <div className="topbar">
+        <button type="button" onClick={() => navigate(-1)} className="logout uline">
+          <ArrowLeft style={{ width: 14, height: 14 }} /> BACK
+        </button>
+        <span className="topbar__live"><span className="blink" /> VIDEO INTERVIEW MODE</span>
+      </div>
+
+      <span className="crosshair" style={{ top: 80, right: 40 }}>+</span>
+      <span className="crosshair" style={{ bottom: 40, right: 40 }}>+</span>
+
+      <div style={{ maxWidth: 760, margin: "0 auto", padding: "44px 24px 72px" }}>
+        <div className="page__head">
+          <div className="kicker">FILE 03 — SESSION SETUP</div>
+          <h1 className="title">Configure your <em>session.</em></h1>
+          <p className="lead">Voice-only · full-screen · AI adaptive interviewing. The AI adapts its questions and difficulty in real time.</p>
         </div>
 
         {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm">{error}</div>
+          <div className="tag tag--signal" style={{ padding: "10px 12px", marginBottom: 20, fontFamily: "inherit", letterSpacing: 0 }}>
+            {error}
+          </div>
         )}
 
-        <div className="bg-slate-900/80 border border-slate-700/60 rounded-2xl p-6 space-y-5 backdrop-blur-sm shadow-2xl">
-          <form onSubmit={handleStart} className="space-y-5">
-            {/* Resume */}
+        <form onSubmit={handleStart} style={{ display: "flex", flexDirection: "column", gap: 26 }}>
+          {/* Resume */}
+          <div className="field">
+            <label className="field__label">Resume</label>
             {savedProfile ? (
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold text-emerald-300">Resume Cached &amp; Ready</p>
-                    <p className="text-xs text-emerald-600 mt-0.5">
-                      {role && company ? "All set — click Start Interview!" : "Fill in Role & Company to continue."}
-                    </p>
-                  </div>
+              <div className="row" style={{ cursor: "default" }}>
+                <div>
+                  <div className="row__title">Resume cached &amp; ready</div>
+                  <div className="row__meta">{role && company ? "All set — enter the room whenever you're ready." : "Fill in role & company to continue."}</div>
                 </div>
-                <button type="button"
-                  onClick={() => { localStorage.removeItem(CACHE_KEY(user?.email)); setSavedProfile(null); setRole(""); setCompany("") }}
-                  className="text-emerald-600 hover:text-rose-400 transition-colors ml-4">
-                  <Trash2 className="w-4 h-4" />
+                <button type="button" className="logout uline"
+                  onClick={() => { localStorage.removeItem(CACHE_KEY(user?.email)); setSavedProfile(null); setRole(""); setCompany("") }}>
+                  <Trash2 style={{ width: 14, height: 14 }} /> CLEAR
+                </button>
+              </div>
+            ) : resumeFile ? (
+              <div className="row" style={{ cursor: "default" }}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="row__title" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{resumeFile.name}</div>
+                  <div className="row__meta">{(resumeFile.size / 1024).toFixed(0)} KB · ready to analyze</div>
+                </div>
+                <button type="button" className="logout uline"
+                  onClick={() => { setResumeFile(null); if (fileInputRef.current) fileInputRef.current.value = "" }}>
+                  <X style={{ width: 14, height: 14 }} /> REMOVE
                 </button>
               </div>
             ) : (
-              <div className="space-y-2">
-                <label className="text-sm font-medium flex items-center gap-2 text-slate-300">
-                  <FileText className="w-4 h-4" /> Upload Resume (PDF or TXT)
-                </label>
-                <Input type="file" accept=".pdf,.txt" onChange={e => setResumeFile(e.target.files[0])}
-                  className="file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-violet-500/20 file:text-violet-400 hover:file:bg-violet-500/30 py-2 h-auto" required />
-              </div>
+              <button type="button"
+                onClick={() => fileInputRef.current?.click()}
+                onDragOver={(e) => { e.preventDefault(); setDragActive(true) }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+                style={{
+                  width: "100%", padding: 32, cursor: "pointer", background: "var(--paper)",
+                  border: `1px dashed ${dragActive ? "var(--signal)" : "var(--line)"}`,
+                  display: "flex", flexDirection: "column", alignItems: "center", gap: 8, textAlign: "center",
+                }}>
+                <UploadCloud style={{ width: 26, height: 26, color: "var(--signal)" }} />
+                <div style={{ fontWeight: 600, fontSize: 14 }}>Click to upload <span style={{ color: "var(--ink-faint)", fontWeight: 400 }}>or drag &amp; drop</span></div>
+                <div className="mono" style={{ fontSize: 10.5, color: "var(--ink-faint)" }}>PDF OR TXT · STAYS ON YOUR DEVICE</div>
+              </button>
             )}
+            <input ref={fileInputRef} type="file" accept=".pdf,.txt" style={{ display: "none" }}
+              onChange={e => setResumeFile(e.target.files[0])} />
+          </div>
 
-            {/* Role + Company */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium flex items-center gap-1.5 text-slate-400">
-                  <Briefcase className="w-3.5 h-3.5" /> Target Role
-                </label>
-                <Input placeholder="e.g. Data Scientist" value={role} onChange={e => setRole(e.target.value)} required />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium flex items-center gap-1.5 text-slate-400">
-                  <Building2 className="w-3.5 h-3.5" /> Your Company
-                </label>
-                <Input placeholder="e.g. Startup" value={company} onChange={e => setCompany(e.target.value)} required />
-              </div>
+          {/* Role + Company */}
+          <div className="grid-2">
+            <div className="field">
+              <label className="field__label">Target Role</label>
+              <input className="input" placeholder="e.g. Data Scientist" value={role} onChange={e => setRole(e.target.value)} required />
             </div>
-
-            {/* Company preset */}
-            <div className="space-y-2">
-              <label className="text-xs font-medium flex items-center gap-1.5 text-slate-400">
-                <Building className="w-3.5 h-3.5 text-yellow-400" /> Interview Style
-              </label>
-              <div className="grid grid-cols-5 gap-2">
-                {COMPANY_PRESETS.map(p => {
-                  const Logo = COMPANY_LOGOS[p.id]
-                  return (
-                    <motion.button whileHover={{scale:1.05}} whileTap={{scale:0.95}}
-                      key={p.id} type="button" onClick={() => setSelectedCompany(p.id)}
-                      className={`flex flex-col items-center gap-1 p-2.5 rounded-xl border text-center transition-all text-xs ${
-                        selectedCompany === p.id
-                          ? "border-violet-500/50 bg-violet-500/10 text-violet-300"
-                          : "border-slate-700/60 bg-slate-800/50 text-slate-500 hover:border-slate-600 hover:text-slate-300"
-                      }`}>
-                      <Logo />
-                      <span className="font-medium">{p.label}</span>
-                    </motion.button>
-                  )
-                })}
-              </div>
+            <div className="field">
+              <label className="field__label">Your Company</label>
+              <input className="input" placeholder="e.g. Startup" value={company} onChange={e => setCompany(e.target.value)} required />
             </div>
+          </div>
 
-            <Button type="submit" className="w-full h-12 text-base font-bold"
-              disabled={isStarting || !role || !company || (!savedProfile && !resumeFile)}>
-              {isStarting
-                ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Analyzing profile…</>
-                : "Enter Interview Room →"}
-            </Button>
-          </form>
-        </div>
-      </motion.div>
+          {/* Interview focus */}
+          <div className="field">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+              <label className="field__label">Interview Focus</label>
+              <span style={{ fontSize: 12, color: "var(--signal)", textAlign: "right" }}>{selectedFocusOpt?.hint}</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 10 }}>
+              {FOCUS_OPTIONS.map(f => {
+                const Icon = f.icon
+                const active = selectedFocus === f.id
+                return (
+                  <button key={f.id} type="button" onClick={() => setSelectedFocus(f.id)}
+                    style={{
+                      display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "16px 6px",
+                      cursor: "pointer", textAlign: "center", background: active ? "var(--ink)" : "var(--paper)",
+                      border: `1px solid ${active ? "var(--ink)" : "var(--line)"}`,
+                      color: active ? "var(--paper)" : "var(--ink-soft)",
+                    }}>
+                    <Icon style={{ width: 20, height: 20 }} strokeWidth={1.75} />
+                    <span style={{ fontSize: 11, fontWeight: 600, lineHeight: 1.2 }}>{f.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* CTA */}
+          <button type="submit" className="btn btn--solid" disabled={isStarting || !canStart}
+            style={{ justifyContent: "center", padding: "16px 30px", fontSize: 16 }}>
+            {isStarting
+              ? <><Loader2 style={{ width: 18, height: 18 }} className="animate-spin" /> Analyzing your profile…</>
+              : <>Enter Interview Room <span className="mono">&rarr;</span></>}
+          </button>
+        </form>
+      </div>
     </div>
   )
 }
@@ -215,8 +243,14 @@ function LiveInterviewPhase({ initialData, role, company }) {
   const [difficulty, setDifficulty]         = useState(initialData?.difficulty || "medium")
   const [currentQuestion, setCurrentQuestion] = useState("")
   const [speakingDurationS, setSpeakingDurationS] = useState(30)
+  const [showExitConfirm, setShowExitConfirm] = useState(false)
 
   const prevStateRef = useRef(null)
+
+  const handleExitInterview = () => {
+    cancelSpeech()
+    navigate("/")
+  }
 
   // Speak the first question on mount
   useEffect(() => {
@@ -250,9 +284,9 @@ function LiveInterviewPhase({ initialData, role, company }) {
     setMessages(prev => [...prev, { role: "user", content: transcript }])
 
     try {
-      const res = await fetch("http://127.0.0.1:8000/stream-answer", {
+      const res = await fetch(`${API_BASE}/stream-answer`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           state: interviewState,
           answer: transcript,
@@ -328,19 +362,13 @@ function LiveInterviewPhase({ initialData, role, company }) {
 
   return (
     <div
-      className="fixed inset-0 flex bg-[#060810] overflow-hidden"
-      style={{ fontFamily: "'Inter', sans-serif" }}
+      className="fm fixed inset-0 flex flex-col overflow-hidden"
+      style={{ display: "flex" }}
     >
+      {/* Panels row (rendered below the top bar via flex order) */}
+      <div className="flex flex-1 min-h-0 order-2">
       {/* ── LEFT PANEL — AI Interviewer ────────────────────────────── */}
-      <div className="w-1/2 h-full border-r border-slate-800/60 relative"
-        style={{ background: "radial-gradient(ellipse at 50% 30%, #0d0f1e 0%, #060810 100%)" }}>
-
-        {/* Ambient background glow */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-80 h-80 rounded-full"
-            style={{ background: "radial-gradient(circle, rgba(124,58,237,0.08) 0%, transparent 70%)" }} />
-        </div>
-
+      <div className="w-1/2 h-full relative" style={{ borderRight: "1px solid var(--line)", background: "var(--paper)" }}>
         <AIAvatarPanel
           currentQuestion={currentQuestion}
           isSpeaking={isSpeaking}
@@ -354,19 +382,12 @@ function LiveInterviewPhase({ initialData, role, company }) {
       </div>
 
       {/* ── RIGHT PANEL — User Webcam ───────────────────────────────── */}
-      <div className="w-1/2 h-full relative"
-        style={{ background: "radial-gradient(ellipse at 50% 70%, #0b0e1a 0%, #060810 100%)" }}>
-
-        {/* Ambient glow */}
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute bottom-1/4 left-1/2 -translate-x-1/2 w-80 h-80 rounded-full"
-            style={{ background: "radial-gradient(circle, rgba(16,185,129,0.05) 0%, transparent 70%)" }} />
-        </div>
-
+      <div className="w-1/2 h-full relative" style={{ background: "var(--panel)" }}>
         {/* User label */}
-        <div className="absolute top-4 left-4 z-10 flex items-center gap-2 text-sm font-semibold text-slate-300 bg-black/40 backdrop-blur-sm px-3 py-1.5 rounded-full border border-slate-700/50">
-          <span className="w-2 h-2 rounded-full bg-emerald-500" />
-          You
+        <div className="absolute bottom-9 left-9 z-10 flex items-center gap-2 pointer-events-none mono"
+          style={{ fontSize: 11, color: "var(--ink)", background: "var(--paper)", border: "1px solid var(--line)", padding: "5px 12px" }}>
+          <span className="w-2 h-2" style={{ background: "var(--signal-2)" }} />
+          YOU
         </div>
 
         <VideoInterview
@@ -378,49 +399,93 @@ function LiveInterviewPhase({ initialData, role, company }) {
           onRecordingStop={(d) => { setSpeakingDurationS(d); setIsListening(false) }}
         />
       </div>
+      </div>{/* end panels row */}
 
       {/* ── Top bar — session info ───────────────────────────────────── */}
-      <div className="absolute top-0 left-0 right-0 flex items-center justify-between px-6 py-3 border-b border-slate-800/60 bg-black/30 backdrop-blur-md z-20">
+      <div className="order-1 shrink-0 flex items-center justify-between gap-3 px-6 py-3 z-30 flex-wrap"
+        style={{ borderBottom: "1px solid var(--line)", background: "var(--panel)" }}>
         <div className="flex items-center gap-3">
-          <div className="w-7 h-7 rounded-lg bg-violet-600 flex items-center justify-center">
-            <Bot size={14} className="text-white" />
+          <div className="w-8 h-8 flex items-center justify-center" style={{ background: "var(--ink)" }}>
+            <span className="w-3 h-3" style={{ background: "var(--signal)" }} />
           </div>
-          <div>
-            <span className="text-xs font-bold text-white">CareerNode</span>
-            <span className="text-xs text-slate-500 ml-2">AI Interview Simulation</span>
+          <div className="flex items-baseline gap-2">
+            <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: "-.3px" }}>CareerNode</span>
+            <span className="mono" style={{ fontSize: 10, color: "var(--ink-faint)" }}>AI INTERVIEW SIMULATION</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-slate-400">
+        <div className="flex items-center gap-2.5 mono" style={{ fontSize: 11, letterSpacing: ".06em", color: "var(--ink-soft)" }}>
           <span>{role}</span>
-          <span className="text-slate-700">·</span>
+          <span style={{ color: "var(--line)" }}>/</span>
           <span>{company}</span>
-          <span className="text-slate-700">·</span>
-          <span className={`font-semibold px-2 py-0.5 rounded-full ${
-            difficulty === "hard" ? "text-rose-400 bg-rose-500/10" :
-            difficulty === "medium" ? "text-amber-400 bg-amber-500/10" :
-            "text-emerald-400 bg-emerald-500/10"
-          }`}>{(difficulty || "medium").toUpperCase()}</span>
-          <span className="text-slate-700">·</span>
-          <span>Q{questionCount}</span>
+          <span style={{ color: "var(--line)" }}>/</span>
+          <span style={{ padding: "3px 8px", border: "1px solid var(--line)", color: "var(--ink)" }}>{(difficulty || "medium").toUpperCase()}</span>
+          <span style={{ color: "var(--line)" }}>/</span>
+          <span>Q{String(questionCount).padStart(2, "0")}</span>
         </div>
 
-        {/* Status indicator */}
-        <div className={`flex items-center gap-1.5 text-xs font-medium px-3 py-1 rounded-full border ${
-          isSpeaking ? "border-violet-500/30 bg-violet-500/10 text-violet-400" :
-          isListening ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" :
-          isSubmitting ? "border-blue-500/30 bg-blue-500/10 text-blue-400" :
-          "border-slate-700 bg-slate-800/50 text-slate-500"
-        }`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${
-            isSpeaking ? "bg-violet-400 animate-pulse" :
-            isListening ? "bg-emerald-400 animate-ping" :
-            isSubmitting ? "bg-blue-400 animate-spin" :
-            "bg-slate-600"
-          }`} />
-          {isSpeaking ? "AI Speaking" : isListening ? "Listening" : isSubmitting ? "Evaluating" : "Ready"}
+        <div className="flex items-center gap-3">
+          {/* Status indicator */}
+          <div className="flex items-center gap-1.5 mono"
+            style={{
+              fontSize: 11, letterSpacing: ".08em", padding: "5px 11px",
+              background: isSpeaking ? "var(--signal)" : isListening ? "var(--signal-2)" : isSubmitting ? "var(--ink)" : "transparent",
+              border: isSpeaking || isListening || isSubmitting ? "none" : "1px solid var(--line)",
+              color: isSpeaking || isListening || isSubmitting ? "var(--paper)" : "var(--ink-soft)",
+            }}>
+            <span className="w-1.5 h-1.5" style={{
+              background: "currentColor",
+              animation: isSpeaking ? "pulse 1s infinite" : isListening ? "ping 1s infinite" : undefined,
+            }} />
+            {isSpeaking ? "AI SPEAKING" : isListening ? "LISTENING" : isSubmitting ? "EVALUATING" : "READY"}
+          </div>
+
+          {/* Exit button */}
+          <button type="button" onClick={() => setShowExitConfirm(true)}
+            className="flex items-center gap-1.5 mono transition-colors"
+            style={{ fontSize: 11, letterSpacing: ".08em", padding: "5px 11px", border: "1px solid var(--line)", color: "var(--ink-soft)", background: "transparent", cursor: "pointer" }}
+            onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--signal)"; e.currentTarget.style.color = "var(--signal)" }}
+            onMouseLeave={(e) => { e.currentTarget.style.borderColor = "var(--line)"; e.currentTarget.style.color = "var(--ink-soft)" }}>
+            <LogOut size={12} /> EXIT
+          </button>
         </div>
       </div>
+
+      {/* ── Exit confirmation modal ─────────────────────────────────── */}
+      <AnimatePresence>
+        {showExitConfirm && (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center"
+            style={{ background: "rgba(22,20,14,0.5)" }}
+            onClick={() => setShowExitConfirm(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 10, scale: 0.97 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm p-6"
+              style={{ background: "var(--paper)", border: "1px solid var(--line)", boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}
+            >
+              <div className="w-11 h-11 flex items-center justify-center mb-4" style={{ background: "var(--paper)", border: "1px solid var(--signal)" }}>
+                <AlertTriangle className="w-5 h-5" style={{ color: "var(--signal)" }} />
+              </div>
+              <h3 style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-.4px", margin: "0 0 8px" }}>Exit this interview?</h3>
+              <p style={{ fontSize: 14, color: "var(--ink-soft)", lineHeight: 1.5, margin: "0 0 22px" }}>
+                You're on question {questionCount}. Your progress won't be saved and this session will end immediately.
+              </p>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setShowExitConfirm(false)} className="btn btn--ghost" style={{ flex: 1, justifyContent: "center" }}>
+                  Stay
+                </button>
+                <button type="button" onClick={handleExitInterview} className="btn btn--danger" style={{ flex: 1, justifyContent: "center", gap: 6 }}>
+                  <LogOut size={14} /> Exit
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

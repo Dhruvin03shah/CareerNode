@@ -12,8 +12,7 @@ import Learning from "./pages/Learning"
 import Results from "./pages/Results"
 import History from "./pages/History"
 import Settings from "./pages/Settings"
-import Landing from "./pages/Landing"
-import Demo from "./components/ui/demo"
+import Home from "./pages/Home"
 
 export default function App() {
   return (
@@ -23,9 +22,8 @@ export default function App() {
           <GamificationProvider>
             <Routes>
               <Route path="/login" element={<Login />} />
-              <Route path="/hero-demo" element={<Demo.DemoOne />} />
 
-              {/* ─── Full-screen Interview (no sidebar/layout) ─── */}
+              {/* ─── Full-screen Interview (own shell) ─── */}
               <Route
                 path="/interview"
                 element={
@@ -35,7 +33,7 @@ export default function App() {
                 }
               />
 
-              {/* ─── All other app pages (with sidebar layout) ─── */}
+              {/* ─── All app pages — shared editorial shell ─── */}
               <Route
                 element={
                   <ProtectedRoute>
@@ -43,8 +41,8 @@ export default function App() {
                   </ProtectedRoute>
                 }
               >
-                <Route path="/" element={<Landing />} />
-                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/"           element={<Home />} />
+                <Route path="/dashboard"  element={<Dashboard />} />
                 <Route path="/analytics"  element={<Analytics />} />
                 <Route path="/learning"   element={<Learning />} />
                 <Route path="/results"    element={<Results />} />

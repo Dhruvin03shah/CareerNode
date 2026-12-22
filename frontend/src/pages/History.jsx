@@ -1,54 +1,59 @@
 import { useNavigate } from "react-router-dom"
 import { useInterview } from "../context/InterviewContext"
-import { Card, CardContent } from "../components/ui/Card"
-import { Button } from "../components/ui/Button"
-import { Calendar, Building2, Briefcase } from "lucide-react"
+
+const scoreClass = (s) =>
+  parseFloat(s) >= 7.5 ? "sc-hi" : parseFloat(s) >= 5 ? "sc-mid" : "sc-lo"
 
 export default function History() {
   const { history } = useInterview()
   const navigate = useNavigate()
 
-  const scoreColor = (s) => parseFloat(s) >= 8 ? "text-emerald-400" : parseFloat(s) >= 6 ? "text-yellow-400" : "text-rose-400"
-
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">Interview History</h1>
-        <p className="text-muted-foreground mt-1">All your past interview sessions.</p>
+    <div className="page">
+      <div className="page__head">
+        <div className="kicker">FILE 06 — ARCHIVE</div>
+        <h1 className="title">Interview History</h1>
+        <p className="lead">Every past session on record.</p>
       </div>
 
       {history.length === 0 ? (
-        <div className="flex flex-col items-center justify-center h-72 text-center space-y-4 border border-dashed border-border rounded-2xl">
-          <p className="text-muted-foreground">You haven't completed any interviews yet.</p>
-          <Button onClick={() => navigate("/interview")}>Start Your First Interview</Button>
+        <div className="empty">
+          <div className="empty__t">No interviews yet</div>
+          <div className="empty__s">You haven't completed any interviews.</div>
+          <button className="btn btn--solid btn--sm" style={{ marginTop: 8 }} onClick={() => navigate("/interview")}>
+            Start your first interview <span className="mono">&rarr;</span>
+          </button>
         </div>
       ) : (
-        <div className="space-y-3">
-          {history.map((h, idx) => (
-            <Card
-              key={h.id}
-              className="border-border/50 hover:border-primary/30 cursor-pointer transition-all"
-              onClick={() => navigate("/results", { state: { data: h.data } })}
-            >
-              <CardContent className="flex items-center justify-between p-5">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Briefcase className="w-4 h-4 text-muted-foreground" />
-                    <span className="font-semibold">{h.role}</span>
-                  </div>
-                  <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                    <span className="flex items-center gap-1"><Building2 className="w-3 h-3" /> {h.company}</span>
-                    <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {new Date(h.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span>
-                  </div>
-                </div>
-                <div className={`text-3xl font-bold ${scoreColor(h.avgScore)}`}>
-                  {h.avgScore}
-                  <span className="text-sm text-muted-foreground font-normal">/10</span>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        <table className="table">
+          <thead>
+            <tr>
+              <th style={{ width: 40 }}>#</th>
+              <th>Role</th>
+              <th>Company</th>
+              <th>Date</th>
+              <th style={{ textAlign: "right" }}>Score</th>
+            </tr>
+          </thead>
+          <tbody>
+            {history.map((h, idx) => (
+              <tr key={h.id} style={{ cursor: "pointer" }}
+                onClick={() => navigate("/results", { state: { data: h.data } })}>
+                <td className="mono" style={{ color: "var(--ink-faint)" }}>{String(idx + 1).padStart(2, "0")}</td>
+                <td style={{ fontWeight: 600 }}>{h.role}</td>
+                <td style={{ color: "var(--ink-soft)" }}>{h.company}</td>
+                <td className="mono" style={{ fontSize: 12, color: "var(--ink-faint)" }}>
+                  {new Date(h.date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                </td>
+                <td style={{ textAlign: "right" }}>
+                  <span className={scoreClass(h.avgScore)} style={{ fontWeight: 700, fontSize: 18 }}>
+                    {h.avgScore}<span style={{ opacity: 0.4, fontSize: 12 }}>/10</span>
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   )

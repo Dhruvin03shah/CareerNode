@@ -1,115 +1,159 @@
-import { useState, lazy, Suspense } from "react"
+import { useState, useMemo } from "react"
 import { useNavigate } from "react-router-dom"
 import { useAuth } from "../context/AuthContext"
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "../components/ui/Card"
-import { Input } from "../components/ui/Input"
-import { Button } from "../components/ui/Button"
-import { BrainCircuit, Loader2, AlertCircle } from "lucide-react"
-
-const Scene3D = lazy(() => import("../components/three/Scene3D"))
+import { PASSWORD_RULES, isValidEmail, isValidPassword } from "../lib/validation"
+import Logo from "../components/Logo"
+import "../styles/theme.css"
 
 export default function Login() {
+  const [mode, setMode] = useState("login")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  const [showPw, setShowPw] = useState(false)
+  const [touched, setTouched] = useState(false)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
-  const { login } = useAuth()
+  const { login, signup } = useAuth()
   const navigate = useNavigate()
+
+  const isSignup = mode === "signup"
+  const emailValid = isValidEmail(email)
+  const pwValid = isValidPassword(password)
+  const canSubmit = emailValid && (isSignup ? pwValid : password.length > 0)
+
+  const ruleState = useMemo(
+    () => PASSWORD_RULES.map((r) => ({ label: r.label, ok: r.test(password) })),
+    [password]
+  )
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    setError("")
+    setTouched(true); setError("")
+    if (!canSubmit) return
     setLoading(true)
-    await new Promise(r => setTimeout(r, 600)) // simulate network delay
-    const result = login(email, password)
+    const result = isSignup ? await signup(email, password) : await login(email, password)
     setLoading(false)
-    if (result.error) {
-      setError(result.error)
-    } else {
+    if (result.error) setError(result.error)
+    else {
+      // Trigger the one-time cinematic boot sequence on the Home page.
+      sessionStorage.setItem("cn:playIntro", "1")
       navigate("/")
     }
   }
 
-  const handleGuest = () => {
-    login("guest@careernode.ai", "guest123")
-    navigate("/")
-  }
+  const switchMode = (m) => { setMode(m); setError(""); setTouched(false) }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 relative">
-      {/* ─── Real Three.js 3D background ─── */}
-      <Suspense fallback={null}>
-        <Scene3D />
-      </Suspense>
-
-      <div className="w-full max-w-md relative">
-        {/* Logo */}
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-xl shadow-blue-500/20 mb-4">
-            <BrainCircuit className="w-8 h-8 text-white" />
+    <div className="fm" style={{ minHeight: "100vh" }}>
+      {/* Left — masthead */}
+      <aside className="sidebar" style={{ width: "42%", justifyContent: "space-between", padding: "40px 44px" }}>
+        <div className="brand" style={{ padding: 0, border: 0 }}>
+          <Logo size={34} />
+          <div>
+            <div className="brand__name">CareerNode</div>
+            <div className="brand__tag">INTERVIEW / OS</div>
           </div>
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent">
-            CareerNode AI
-          </h1>
-          <p className="text-muted-foreground mt-1 text-sm">Your AI-powered interview preparation platform</p>
         </div>
+        <div>
+          <div className="kicker">FILE 00 — ACCESS</div>
+          <h1 className="hero__title" style={{ fontSize: 52 }}>
+            Interviews, <em>rehearsed.</em>
+          </h1>
+          <p className="hero__sub" style={{ marginTop: 24, fontSize: 17 }}>
+            Real-time, adaptive AI interviews with scored feedback and a personalized learning path.
+          </p>
+        </div>
+        <div className="mono" style={{ fontSize: 11, color: "var(--ink-faint)" }}>REV 2.0 / EST. 2026</div>
+      </aside>
 
-        <Card className="border-primary/20 shadow-2xl shadow-black/20">
-          <CardHeader className="pb-4">
-            <CardTitle className="text-xl">Welcome back</CardTitle>
-            <CardDescription>Sign in to continue your interview prep</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <div className="flex items-center gap-2 p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  {error}
-                </div>
+      {/* Right — form */}
+      <main className="main" style={{ justifyContent: "center", alignItems: "center", padding: 40 }}>
+        <div style={{ width: "100%", maxWidth: 420 }}>
+          {/* Tabs */}
+          <div style={{ display: "flex", borderBottom: "1px solid var(--line)", marginBottom: 28 }}>
+            {[["login", "Sign In"], ["signup", "Create Account"]].map(([m, label]) => (
+              <button key={m} type="button" onClick={() => switchMode(m)}
+                className="mono"
+                style={{
+                  flex: 1, padding: "12px 0", fontSize: 12, cursor: "pointer",
+                  background: "transparent", border: 0,
+                  color: mode === m ? "var(--ink)" : "var(--ink-faint)",
+                  borderBottom: mode === m ? "2px solid var(--signal)" : "2px solid transparent",
+                  marginBottom: -1,
+                }}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <h2 className="subhead" style={{ marginBottom: 6 }}>{isSignup ? "Create your account" : "Welcome back"}</h2>
+          <p style={{ fontSize: 14, color: "var(--ink-soft)", margin: "0 0 24px" }}>
+            {isSignup ? "Set up a secure account to save your progress." : "Sign in to continue your interview prep."}
+          </p>
+
+          <form onSubmit={handleSubmit} noValidate style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            {error && (
+              <div className="tag tag--signal" style={{ padding: "10px 12px", fontFamily: "inherit", letterSpacing: 0 }}>
+                {error}
+              </div>
+            )}
+
+            <div className="field">
+              <label className="field__label">Email</label>
+              <input className="input" type="email" placeholder="you@example.com" value={email}
+                onChange={(e) => setEmail(e.target.value)} onBlur={() => setTouched(true)}
+                style={touched && email && !emailValid ? { borderColor: "var(--signal)" } : undefined} required />
+              {touched && email && !emailValid && (
+                <span style={{ fontSize: 12, color: "var(--signal)" }}>Please enter a valid email address.</span>
               )}
+            </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-foreground/80">Email</label>
-                <Input
-                  type="email"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  required
-                />
+            <div className="field">
+              <label className="field__label">Password</label>
+              <div style={{ position: "relative" }}>
+                <input className="input" type={showPw ? "text" : "password"} placeholder="••••••••" value={password}
+                  onChange={(e) => setPassword(e.target.value)} style={{ paddingRight: 60 }} required />
+                <button type="button" onClick={() => setShowPw((s) => !s)} tabIndex={-1}
+                  className="mono"
+                  style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "transparent", border: 0, cursor: "pointer", fontSize: 10, color: "var(--ink-faint)" }}>
+                  {showPw ? "HIDE" : "SHOW"}
+                </button>
               </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-foreground/80">Password</label>
-                <Input
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  required
-                />
-              </div>
+              {isSignup && (
+                <ul style={{ listStyle: "none", padding: 0, margin: "8px 0 0", display: "grid", gap: 5 }}>
+                  {ruleState.map((r) => (
+                    <li key={r.label} style={{
+                      display: "flex", alignItems: "center", gap: 8, fontSize: 11.5,
+                      fontFamily: "'JetBrains Mono', monospace",
+                      color: r.ok ? "var(--signal-2)" : password ? "var(--signal)" : "var(--ink-faint)",
+                    }}>
+                      <span style={{ width: 9, height: 9, background: r.ok ? "var(--signal-2)" : "transparent", border: `1px solid ${r.ok ? "var(--signal-2)" : "var(--line)"}` }} />
+                      {r.label}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
-              <Button type="submit" className="w-full h-11 mt-2" disabled={loading}>
-                {loading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Signing in...</> : "Sign In"}
-              </Button>
+            <button type="submit" className="btn btn--solid" disabled={loading || !canSubmit} style={{ justifyContent: "center", marginTop: 4 }}>
+              {loading ? (isSignup ? "Creating account…" : "Signing in…") : (isSignup ? "Create Account" : "Sign In")}
+              {!loading && <span className="mono">&rarr;</span>}
+            </button>
+          </form>
 
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-border/50" /></div>
-                <div className="relative flex justify-center text-xs"><span className="bg-card px-2 text-muted-foreground">or</span></div>
-              </div>
-
-              <Button type="button" variant="outline" className="w-full h-11" onClick={handleGuest}>
-                Continue as Guest
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-
-        <p className="text-center text-xs text-muted-foreground mt-6">
-          No real account needed. Any email + 4+ char password works.
-        </p>
-      </div>
+          <p style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 20, textAlign: "center" }}>
+            {isSignup ? (
+              <>Already have an account? <button className="uline" style={{ background: "transparent", border: 0, cursor: "pointer", color: "var(--signal)" }} onClick={() => switchMode("login")}>Sign in</button></>
+            ) : (
+              <>New here? <button className="uline" style={{ background: "transparent", border: 0, cursor: "pointer", color: "var(--signal)" }} onClick={() => switchMode("signup")}>Create an account</button></>
+            )}
+          </p>
+          <p className="mono" style={{ fontSize: 10, color: "var(--ink-faint)", marginTop: 18, textAlign: "center" }}>
+            SECURED WITH JWT · PASSWORDS ENCRYPTED
+          </p>
+        </div>
+      </main>
     </div>
   )
 }
