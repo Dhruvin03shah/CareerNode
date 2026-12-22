@@ -7,9 +7,10 @@ from backend.tools.logger import log_api, log_error
 load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env"), override=True)
 
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+GROQ_MODEL = os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-20b"
 
 def call_llm(prompt: str) -> str:
-    """Calls Groq Llama3 model. Falls back to dummy response if it fails."""
+    """Calls the configured Groq model. Falls back to dummy response if it fails."""
     log_api("Groq", f"Generating standard response. Prompt length: {len(prompt)}")
     try:
         chat_completion = client.chat.completions.create(
@@ -19,7 +20,7 @@ def call_llm(prompt: str) -> str:
                     "content": prompt,
                 }
             ],
-            model="llama-3.1-8b-instant",
+            model=GROQ_MODEL,
             temperature=0.3,
         )
         return chat_completion.choices[0].message.content.strip()
@@ -42,7 +43,7 @@ def stream_llm(prompt: str) -> Generator[str, None, None]:
     try:
         stream = client.chat.completions.create(
             messages=[{"role": "user", "content": prompt}],
-            model="llama-3.1-8b-instant",
+            model=GROQ_MODEL,
             temperature=0.3,
             stream=True,
         )

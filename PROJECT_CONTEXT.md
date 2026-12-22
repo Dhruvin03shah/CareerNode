@@ -8,6 +8,8 @@ This file is the **single source of truth** for the CareerNode project. It conta
 
 ## Changelog
 
+- 2026-12-23 — Standard and streaming Groq calls now use `openai/gpt-oss-20b` by default. Set `GROQ_MODEL` to override it.
+
 | Date | Phase | What Changed |
 |---|---|---|
 | Session 1–5 | Phase 1–5 | Backend architecture, PostgreSQL, Groq LLM, RAG system, real interview flow |
