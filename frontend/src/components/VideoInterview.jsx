@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react"
+import { startCaptions } from "../lib/liveCaptions"
 import Webcam from "react-webcam"
 import { motion, AnimatePresence } from "framer-motion"
 import { Mic, MicOff, Loader2, Video, VideoOff, AlertCircle } from "lucide-react"
@@ -127,7 +128,28 @@ export default function VideoInterview({
   const streamRef        = useRef(null)
   const startTimeRef     = useRef(null)
   const recognitionRef   = useRef(null)
-  const browserTranscriptRef = useRef("")
+  const captionBox = useRef(null)
+  const starting = useRef(false)
+  const mounted = useRef(false)
+  const [caption, setCaption] = useState("")
+  const [captionUnavailable, setCaptionUnavailable] = useState(false)
+  const [submittedText, setSubmittedText] = useState("")
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      recognitionRef.current?.close()
+      const recorder = mediaRecorderRef.current
+      if (recorder) recorder.onstop = null
+      streamRef.current?.getTracks().forEach(track => track.stop())
+    }
+  }, [])
+
+  useEffect(() => {
+    const box = captionBox.current
+    if (box) box.scrollTop = box.scrollHeight
+  }, [caption, submittedText])
 
   // Auto-start recording when it's the user's turn
   useEffect(() => {
@@ -144,44 +166,19 @@ export default function VideoInterview({
   }, [confidenceData])
 
   const startRecording = useCallback(async () => {
+    if (starting.current || mediaRecorderRef.current?.state === "recording") return
+    starting.current = true
     setMicError(null)
-    browserTranscriptRef.current = ""
+    setCaption("")
+    setSubmittedText("")
+    setCaptionUnavailable(false)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      streamRef.current = stream
-
-      // Start browser native SpeechRecognition as a fallback
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
-      if (SpeechRecognition) {
-        // Cleanup old recognition if it exists to prevent Chrome instance conflicts
-        if (recognitionRef.current) {
-          recognitionRef.current.onend = null
-          try { recognitionRef.current.abort() } catch (e) { /* ignore */ }
-        }
-
-        recognitionRef.current = new SpeechRecognition()
-        recognitionRef.current.continuous = true
-        recognitionRef.current.interimResults = true
-        
-        recognitionRef.current.onresult = (event) => {
-          let finalTranscript = ""
-          for (let i = event.resultIndex; i < event.results.length; ++i) {
-            if (event.results[i].isFinal) {
-              finalTranscript += event.results[i][0].transcript + " "
-            }
-          }
-          browserTranscriptRef.current += finalTranscript
-        }
-
-        // Keep it running if it stops early (e.g. user pauses)
-        recognitionRef.current.onend = () => {
-          if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
-            try { recognitionRef.current.start() } catch (e) { /* ignore */ }
-          }
-        }
-
-        try { recognitionRef.current.start() } catch (e) { console.error("SpeechRec start error:", e) }
+      if (!mounted.current) {
+        stream.getTracks().forEach(track => track.stop())
+        return
       }
+      streamRef.current = stream
 
       // Pick best supported mime type (Chrome prefers webm, Safari uses mp4)
       const mimeType = [
@@ -204,10 +201,9 @@ export default function VideoInterview({
         const durationS = (Date.now() - startTimeRef.current) / 1000
         onRecordingStop?.(durationS)
         
-        if (recognitionRef.current) {
-          recognitionRef.current.onend = null // Prevent auto-restart
-          try { recognitionRef.current.stop() } catch (e) { /* ignore */ }
-        }
+        const captions = recognitionRef.current
+        captions?.stop()
+        stream.getTracks().forEach(track => track.stop())
 
         setIsProcessing(true)
         // Use the actual mime type for the filename extension
@@ -217,47 +213,54 @@ export default function VideoInterview({
         const form     = new FormData()
         form.append("audio", blob, filename)
 
+        let transcript = ""
         try {
           const res = await fetch(`${API_BASE}/speech-to-text`, { method: "POST", headers: authHeaders(), body: form })
           if (!res.ok) throw new Error("STT failed")
           const data = await res.json()
-          
-          if (data.transcript?.trim() && !data.transcript.includes("[STT Error")) {
-            onTranscript(data.transcript, durationS)
-          } else {
-            throw new Error(data.transcript || "Invalid STT response")
+          if (typeof data.transcript === "string" && !data.transcript.includes("[STT Error")) {
+            transcript = data.transcript.trim()
           }
-        } catch (err) {
-          console.error("Sarvam STT error:", err)
-          console.log("Browser Transcript currently holds:", browserTranscriptRef.current)
-          // Fallback to browser STT if available
-          if (browserTranscriptRef.current?.trim()) {
-            console.log("Falling back to browser SpeechRecognition...")
-            onTranscript(browserTranscriptRef.current.trim(), durationS)
-          } else {
-            setMicError("Could not hear you (no speech detected). Please speak louder and try again.")
-          }
+        } catch {
+          // Use finalized browser speech below when server transcription fails.
         } finally {
-          setIsProcessing(false)
-          stream.getTracks().forEach(t => t.stop())
+          captions?.close()
+          if (mounted.current) setIsProcessing(false)
+        }
+        if (!mounted.current) return
+        transcript ||= captions?.transcript()
+        if (transcript) {
+          setSubmittedText(transcript)
+          onTranscript(transcript, durationS)
+        } else {
+          setMicError("Could not hear you (no speech detected). Please speak louder and try again.")
         }
       }
 
       recorder.start(250)
+      recognitionRef.current = startCaptions(
+        window.SpeechRecognition || window.webkitSpeechRecognition,
+        setCaption,
+        () => setCaptionUnavailable(true),
+      )
       setIsRecording(true)
       onRecordingStart?.()
     } catch (err) {
+      streamRef.current?.getTracks().forEach(track => track.stop())
       if (err.name === "NotAllowedError") {
         setMicError("Microphone access denied. Please allow microphone access to continue.")
       } else {
         setMicError("Could not access microphone. Check your browser settings.")
       }
       console.error("Mic error:", err)
+    } finally {
+      starting.current = false
     }
   }, [onTranscript, onRecordingStart, onRecordingStop])
 
   const stopRecording = useCallback(() => {
     if (mediaRecorderRef.current?.state === "recording") {
+      setIsProcessing(true)
       mediaRecorderRef.current.stop()
       setIsRecording(false)
     }
@@ -342,6 +345,22 @@ export default function VideoInterview({
           )}
         </AnimatePresence>
       </div>
+
+      {(isRecording || isProcessing || submittedText) && (
+        <section aria-label="Your speech" className="shrink-0 px-4 py-3"
+          style={{ background: FM.paper, border: `1px solid ${FM.line}` }}>
+          <div className="mono" style={{ fontSize: 10, letterSpacing: ".12em", color: FM.signal2 }}>
+            {submittedText ? "SUBMITTED ANSWER" : isProcessing ? "TRANSCRIBING" : captionUnavailable ? "RECORDING" : "LIVE CAPTIONS"}
+          </div>
+          <div ref={captionBox} aria-live="polite" aria-atomic="false"
+            style={{ marginTop: 4, fontSize: 16, lineHeight: 1.5, maxHeight: "4.5em", overflowY: "auto",
+              overflowWrap: "anywhere", color: submittedText || caption ? FM.ink : FM.inkSoft }}>
+            {submittedText || (captionUnavailable
+              ? "Live captions unavailable. Your transcript will appear after recording."
+              : caption || (isProcessing ? "Checking your audio..." : "Listening for your voice..."))}
+          </div>
+        </section>
+      )}
 
       {/* Timer (only when recording) */}
       <AnimatePresence>
