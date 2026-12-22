@@ -10,3 +10,4 @@ faiss-cpu
 numpy
 PyJWT
 bcrypt
+python-multipart
