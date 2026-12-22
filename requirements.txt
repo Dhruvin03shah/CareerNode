@@ -11,3 +11,5 @@ numpy
 PyJWT
 bcrypt
 python-multipart
+pdfplumber
+PyPDF2
