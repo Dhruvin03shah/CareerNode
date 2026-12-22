@@ -7,9 +7,8 @@ Handles two jobs:
 """
 
 import io
-import json
-import re
-from backend.tools.logger import log_agent, log_error, log_info
+from backend.tools.llm import InterviewError, require_text, response_object
+from backend.tools.logger import log_error, log_info
 
 
 # ── 1. TEXT EXTRACTION ─────────────────────────────────────────────────────────
@@ -85,21 +84,12 @@ Text:
 
 Answer:"""
 
-# Substrings the LLM tool returns only when the Groq API itself failed (see tools/llm.py)
-_LLM_FALLBACK_MARKERS = ("FALLBACK", "DUMMY RESPONSE")
-
-
 def validate_is_resume(resume_text: str, call_llm_fn) -> tuple[bool, str]:
     """
     Two-stage gate so the LLM interview pipeline is never wasted on non-resumes.
 
     Stage 1 (ZERO API): a blank or too-short document is rejected instantly.
     Stage 2 (1 cheap call): the model must AUTHORIZE (answer YES) that it's a resume.
-
-    Fail-CLOSED on ambiguity: anything that isn't a clear YES is rejected — a pitch
-    deck or report that confuses the model should not slip into the interview.
-    The only fail-OPEN case is a genuine Groq API outage (detected via the fallback
-    string), so a transient outage never blocks a legitimate resume.
 
     Returns (ok, reason); `reason` is the user-facing message when ok is False.
     """
@@ -113,34 +103,12 @@ def validate_is_resume(resume_text: str, call_llm_fn) -> tuple[bool, str]:
         return False, "Resume not detected — the uploaded document looks blank or too short. Please upload a valid resume (PDF or TXT)."
 
     # ── Stage 2 — model must explicitly authorize with YES ──
-    try:
-        raw = (call_llm_fn(_RESUME_CHECK_PROMPT.format(text=text[:2000])) or "").strip()
-        upper = raw.upper()
-        log_info("ResumeValidator", f"Classifier said: {raw[:24]!r}")
+    raw = require_text(call_llm_fn(_RESUME_CHECK_PROMPT.format(text=text[:2000])))
+    verdict = raw.upper().split()[0].rstrip(".,!")
+    if verdict not in ("YES", "NO"):
+        raise InterviewError("invalid_classifier", "Resume validation was inconclusive. Please try again.")
+    return (True, "") if verdict == "YES" else (False, _reject)
 
-        # Real API outage → fail open (don't block a legit resume on infra failure)
-        if any(m in upper for m in _LLM_FALLBACK_MARKERS):
-            log_error("ResumeValidator", "LLM fallback detected — allowing through")
-            return True, ""
-
-        first = upper.replace(".", " ").replace(",", " ").replace("!", " ").split()
-        is_yes = bool(first) and first[0] == "YES"
-        return (True, "") if is_yes else (False, _reject)
-    except Exception as e:
-        # Unexpected error in the call itself → fail open
-        log_error("ResumeValidator", f"Classification errored, allowing through: {e}")
-        return True, ""
-
-
-# ── 2. STRUCTURED PARSING ──────────────────────────────────────────────────────
-
-_STRUCTURED_RESUME_SKELETON = {
-    "skills": [],
-    "projects": [],
-    "experience": [],
-    "education": [],
-    "tools": [],
-}
 
 _PARSE_PROMPT_TEMPLATE = """You are an expert resume parser. Extract structured information from the resume below.
 
@@ -176,63 +144,15 @@ Target Role: {role}
 
 
 def parse_structured_resume(resume_text: str, role: str, call_llm_fn) -> dict:
-    """
-    Calls the LLM to parse resume_text into a structured JSON dict.
-    Returns the skeleton dict on any failure — never raises.
-    """
-    import copy
-    skeleton = copy.deepcopy(_STRUCTURED_RESUME_SKELETON)
+    """Return usable resume data or terminate the turn before scoring."""
+    prompt = _PARSE_PROMPT_TEMPLATE.format(resume_text=resume_text[:4000], role=role)
+    parsed = response_object(call_llm_fn(prompt))
+    result = {key: _clean_list(parsed.get(key)) for key in ("skills", "experience", "education", "tools")}
+    result["projects"] = _clean_projects(parsed.get("projects"))
+    if not result["skills"]:
+        raise InterviewError("missing_skills", "Could not extract skills. Retry or upload a resume with a clear skills section.")
+    return result
 
-    if not resume_text or not resume_text.strip():
-        log_error("ResumeParser", "Empty resume text — returning skeleton")
-        return skeleton
-
-    prompt = _PARSE_PROMPT_TEMPLATE.format(
-        resume_text=resume_text[:4000],  # stay well within token limits
-        role=role or "Software Engineer",
-    )
-
-    try:
-        log_agent("ResumeParser", "Calling LLM for structured resume parsing")
-        raw = call_llm_fn(prompt)
-
-        if not raw:
-            log_error("ResumeParser", "LLM returned empty response")
-            return skeleton
-
-        # ── Attempt 1: direct json.loads ───────────────────────────────
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            # ── Attempt 2: extract JSON from markdown fences or surrounding text ─
-            json_match = re.search(r'\{.*\}', raw, re.DOTALL)
-            if json_match:
-                parsed = json.loads(json_match.group())
-            else:
-                log_error("ResumeParser", "Could not locate JSON in LLM response")
-                return skeleton
-
-        # Validate and sanitize — ensure all expected keys exist
-        result = {}
-        result["skills"]     = _clean_list(parsed.get("skills", []))
-        result["projects"]   = _clean_projects(parsed.get("projects", []))
-        result["experience"] = _clean_list(parsed.get("experience", []))
-        result["education"]  = _clean_list(parsed.get("education", []))
-        result["tools"]      = _clean_list(parsed.get("tools", []))
-
-        log_info("ResumeParser", (
-            f"Parsed: {len(result['skills'])} skills, "
-            f"{len(result['projects'])} projects, "
-            f"{len(result['experience'])} experience entries"
-        ))
-        return result
-
-    except Exception as e:
-        log_error("ResumeParser", f"Structured parsing failed: {e}")
-        return skeleton
-
-
-# ── Internal helpers ───────────────────────────────────────────────────────────
 
 def _clean_list(items) -> list:
     """Filter to non-empty strings, dedupe, truncate."""

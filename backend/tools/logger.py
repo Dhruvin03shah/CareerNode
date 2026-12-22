@@ -47,3 +47,10 @@ def log_warn(module: str, message: str):
 
 def log_error(module: str, error: str):
     _safe_print(f"{Colors.FAIL}[{_get_timestamp()}] ❌ [{module}] ERROR: {error}{Colors.ENDC}", file=sys.stderr, flush=True)
+
+
+def log_event(event, **fields):
+    """Machine-readable operational events without prompts, credentials or provider bodies."""
+    import json
+    _safe_print(json.dumps({"timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                            "event": event, **fields}), flush=True)

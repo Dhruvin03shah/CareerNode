@@ -27,6 +27,22 @@ const FOCUS_OPTIONS = [
 // ────────────────────────────────────────────────────────────────────────────
 // SETUP PHASE
 // ────────────────────────────────────────────────────────────────────────────
+async function interviewError(response) {
+  const fallback = response.status === 429
+    ? "The AI service is busy. Please try again later."
+    : "Interview processing failed. Please try again."
+  const body = await response.json().catch(() => null)
+  return new Error(typeof body?.detail === "string" ? body.detail : fallback)
+}
+
+function requestMessage(err) {
+  if (err?.name === "AbortError" || err?.name === "TimeoutError") {
+    return "The interview request timed out. Please try again."
+  }
+  if (err instanceof TypeError) return "Cannot reach the interview service. Check your connection and try again."
+  return err?.message || "Something went wrong. Please try again."
+}
+
 function SetupPhase({ onStart }) {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -58,36 +74,31 @@ function SetupPhase({ onStart }) {
     if (!role || !company || (!savedProfile && !resumeFile)) return
     setIsStarting(true); setError(null)
 
-    const formData = new FormData()
-    formData.append("role", role)
-    formData.append("company", company)
-    formData.append("focus", selectedFocus)   // steers question topics on the backend
-    if (resumeFile) formData.append("resume", resumeFile)
-    else formData.append("resume_text", savedProfile.resume_text)
-
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 90000)
     try {
-      const res = await fetch(`${API_BASE}/run`, { method: "POST", headers: authHeaders(), body: formData })
+      const formData = new FormData()
+      formData.append("role", role)
+      formData.append("company", company)
+      formData.append("focus", selectedFocus)   // steers question topics on the backend
+      if (resumeFile) formData.append("resume", resumeFile)
+      else formData.append("resume_text", savedProfile.resume_text)
+      const res = await fetch(`${API_BASE}/run`, { method: "POST", headers: authHeaders(), body: formData, signal: controller.signal })
       if (!res.ok) {
-        // Surface the backend's reason (e.g. "not a resume", "blank document") instead of a generic error
-        let detail = "Something went wrong. Please try again."
-        try {
-          const body = await res.json()
-          if (typeof body.detail === "string") detail = body.detail
-        } catch { /* non-JSON error body */ }
         // A rejected upload should let the user pick a different file
         if (res.status === 422) { setResumeFile(null); if (fileInputRef.current) fileInputRef.current.value = "" }
-        throw new Error(detail)
+        throw await interviewError(res)
       }
       const data = await res.json()
+      if (!data?.questions?.[0]) throw new Error("No interview question was received. Please retry.")
       if (data.resume_text && user?.email) {
         localStorage.setItem(CACHE_KEY(user.email), JSON.stringify({ resume_text: data.resume_text, role, company }))
       }
       onStart(data, role, company)
     } catch (err) {
-      setError(err?.message === "Failed to fetch"
-        ? "Cannot connect to backend. Is the FastAPI server running on port 8000?"
-        : (err?.message || "Something went wrong. Please try again."))
+      setError(requestMessage(err))
     } finally {
+      clearTimeout(timer)
       setIsStarting(false)
     }
   }
@@ -234,6 +245,7 @@ function LiveInterviewPhase({ initialData, role, company }) {
 
   const [interviewState, setInterviewState] = useState(initialData)
   const [messages, setMessages]             = useState([])
+  const [answerError, setAnswerError] = useState(null)
   const [isSubmitting, setIsSubmitting]     = useState(false)
   const [isSpeaking, setIsSpeaking]         = useState(false)
   const [isListening, setIsListening]       = useState(false)
@@ -277,14 +289,18 @@ function LiveInterviewPhase({ initialData, role, company }) {
     if (!transcript || isSubmitting) return
     setIsListening(false)
     setIsSubmitting(true)
+    setAnswerError(null)
     setSpeakingDurationS(durationS ?? 30)
 
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 90000)
     // Log user message
     setMessages(prev => [...prev, { role: "user", content: transcript }])
 
     try {
       const res = await fetch(`${API_BASE}/stream-answer`, {
         method: "POST",
+        signal: controller.signal,
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           state: interviewState,
@@ -292,7 +308,7 @@ function LiveInterviewPhase({ initialData, role, company }) {
           speaking_duration_s: durationS ?? 30,
         }),
       })
-      if (!res.ok) throw new Error("Backend error")
+      if (!res.ok) throw await interviewError(res)
 
       const reader  = res.body.getReader()
       const decoder = new TextDecoder()
@@ -352,9 +368,9 @@ function LiveInterviewPhase({ initialData, role, company }) {
         }
       }
     } catch (err) {
-      console.error("Interview error:", err)
-      setMessages(prev => [...prev, { role: "system", content: "⚠️ Connection error. Please check backend." }])
+      setAnswerError(requestMessage(err))
     } finally {
+      clearTimeout(timer)
       setIsSubmitting(false)
     }
   }
@@ -368,6 +384,7 @@ function LiveInterviewPhase({ initialData, role, company }) {
       <div className="flex flex-1 min-h-0 order-2">
       {/* ── LEFT PANEL — AI Interviewer ────────────────────────────── */}
       <div className="w-1/2 h-full relative" style={{ borderRight: "1px solid var(--line)", background: "var(--paper)" }}>
+        {answerError && <div role="alert" className="absolute top-2 left-4 right-4 z-10" style={{ color: "var(--signal)", background: "var(--paper)" }}>{answerError}</div>}
         <AIAvatarPanel
           currentQuestion={currentQuestion}
           isSpeaking={isSpeaking}

@@ -18,6 +18,8 @@ from backend.tools.logger import log_agent
 
 def planner_router(state: dict) -> str:
     log_agent("PlannerAgent", "Deciding next node in the graph")
+    if state.get("failure") or (state.get("resume_attempted") and not state.get("skills")):
+        return "__end__"
     skills    = state.get("skills", [])
     questions = state.get("questions", [])
     answers   = state.get("answers", [])

@@ -3,15 +3,48 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
 from backend.graph.workflow import run_graph
-from backend.tools.llm import call_llm
-from backend.resume.parser import extract_resume_text, validate_is_resume
+from backend.tools.llm import InterviewError, turn_deadline
+from time import monotonic
+from starlette.concurrency import run_in_threadpool
+import asyncio
+from backend.resume.parser import extract_resume_text
 from backend.tools.sarvam_stt import audio_to_text
 from backend.tools.sarvam_tts import text_to_speech
 from backend.tools.auth import get_current_user
 import json, io
-from backend.tools.logger import log_api, log_error
+from backend.tools.logger import log_api, log_error, log_event
 
 router = APIRouter()
+
+async def _run_turn(state):
+    # Never trust a client-supplied failure/status or block the ASGI event loop.
+    state.pop("failure", None)
+    token = turn_deadline.set(monotonic() + 65)
+    try:
+        result = await asyncio.wait_for(run_in_threadpool(run_graph, state), timeout=65)
+    except asyncio.TimeoutError:
+        log_event("interview_timeout")
+        raise HTTPException(504, "Interview processing timed out. Please retry.") from None
+    except InterviewError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    except Exception as exc:
+        log_event("graph_exception", error_type=type(exc).__name__)
+        raise HTTPException(500, "Interview processing failed. Please retry.") from None
+    finally:
+        turn_deadline.reset(token)
+    failure = result.get("failure")
+    if failure:
+        delay = failure.get("retry_after")
+        detail = failure["detail"]
+        headers = {}
+        if delay is not None:
+            headers["Retry-After"] = str(delay)
+            detail += f" Try again in {delay} seconds." if delay < 120 else f" Try again in {(delay+59)//60} minutes."
+        raise HTTPException(failure["status"], detail, headers=headers)
+    if not result.get("learning_path") and len(result.get("questions", [])) <= len(state.get("answers", [])):
+        raise HTTPException(502, "No interview question was generated. Please retry.")
+    return result
+
 
 @router.post("/run")
 async def run_pipeline(
@@ -22,10 +55,13 @@ async def run_pipeline(
     focus: str = Form("balanced"),
     current_user: dict = Depends(get_current_user),
 ):
-    log_api("/run", f"Starting new interview session for role: {role} at {company}")
+    log_event("interview_start", uploaded=resume is not None)
     if resume is not None:
         content = await resume.read()
-        extracted_text = extract_resume_text(content, resume.filename)
+        try:
+            extracted_text = await run_in_threadpool(extract_resume_text, content, resume.filename or "")
+        except ValueError:
+            raise HTTPException(422, "Could not read this resume. Upload a text-selectable PDF or TXT file.") from None
     elif resume_text:
         extracted_text = resume_text.strip()
     else:
@@ -33,12 +69,6 @@ async def run_pipeline(
 
     if not extracted_text:
         raise HTTPException(status_code=400, detail="Could not extract text from the uploaded file.")
-
-    # ── Gate: verify this is actually a resume before spending the LLM pipeline ──
-    is_resume, reason = validate_is_resume(extracted_text, call_llm)
-    if not is_resume:
-        log_api("/run", f"Rejected upload — not a resume: {reason}")
-        raise HTTPException(status_code=422, detail=reason)
 
     initial_state = {
         "user_id":              current_user["id"],
@@ -65,7 +95,7 @@ async def run_pipeline(
         "question_count":       0,
     }
 
-    result = run_graph(initial_state)
+    result = await _run_turn(initial_state)
     result["resume_text"] = extracted_text
     return result
 
@@ -77,7 +107,7 @@ class AnswerRequest(BaseModel):
 
 
 @router.post("/answer")
-def submit_answer(request: AnswerRequest, current_user: dict = Depends(get_current_user)):
+async def submit_answer(request: AnswerRequest, current_user: dict = Depends(get_current_user)):
     log_api("/answer", "Received user answer, resuming workflow")
     current_state = request.state
     current_state["user_id"] = current_user["id"]
@@ -85,7 +115,7 @@ def submit_answer(request: AnswerRequest, current_user: dict = Depends(get_curre
     answers.append(request.answer)
     current_state["answers"]        = answers
     current_state["current_answer"] = request.answer
-    result = run_graph(current_state)
+    result = await _run_turn(current_state)
     return result
 
 
@@ -115,7 +145,7 @@ async def stream_answer(request: AnswerRequest, current_user: dict = Depends(get
     current_state.setdefault("confidence_data",       {})
     current_state.setdefault("focus",                  "balanced")
 
-    new_state  = run_graph(current_state)
+    new_state  = await _run_turn(current_state)
     is_complete = bool(new_state.get("learning_path"))
 
     async def event_stream():
@@ -158,7 +188,6 @@ async def stream_answer(request: AnswerRequest, current_user: dict = Depends(get
         # ── Stream the latest question token-by-token ─────────────────
         next_question = new_state["questions"][-1]
 
-        import asyncio
         words = next_question.split(" ")
         for i, word in enumerate(words):
             token = word + (" " if i < len(words) - 1 else "")

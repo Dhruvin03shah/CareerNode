@@ -8,6 +8,8 @@ This file is the **single source of truth** for the CareerNode project. It conta
 
 ## Changelog
 
+- 2026-12-23 ? Groq requests use a 15-second SDK timeout and two retries shared across models. Set `GROQ_FALLBACK_MODELS` to a comma-separated list or leave it empty to disable fallback. Failed graph turns terminate and surface HTTP errors. Each worker reuses up to 128 successful resume analyses for one hour, keyed by user, role and resume content. Cache entries and model cooldowns reset on restart. Turn and browser timeouts are 65 and 90 seconds respectively.
+
 - 2026-12-23 — Each focused interview uses category-specific questions and probes. Groq selects a topic by index for Technical, Behavioral and System Design. Balanced covers all four categories before optional probes. The room and evaluator use the active question category.
 
 - 2026-12-23 — Problem Solving uses a dedicated DSA question bank with adaptive difficulty and same-problem follow-ups. Other modes retain LLM question generation.

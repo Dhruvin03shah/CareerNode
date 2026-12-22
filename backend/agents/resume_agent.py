@@ -1,30 +1,66 @@
-from backend.tools.llm import call_llm
-from backend.tools.logger import log_agent
-from backend.resume.parser import parse_structured_resume
+from copy import deepcopy
+from hashlib import sha256
+from threading import Lock
+from time import monotonic
 
+from backend.tools.llm import InterviewError, call_llm, require_text, response_object
+from backend.tools.logger import log_event
+from backend.resume.parser import parse_structured_resume, validate_is_resume
 from backend.tools.db import save_resume_evaluation
-import json
+
+
+# Store only successful analysis, never interview history or raw resume text.
+_cache = {}
+_cache_lock = Lock()
+_pending = set()
+CACHE_TTL = 3600
+CACHE_SIZE = 128
+
 
 def resume_agent(state):
-    log_agent("ResumeAgent", "Extracting structured data from resume")
-    resume_text = state.get("resume_text", "")
-    role = state.get("role", "Candidate")
-    user_id = state.get("user_id", 0)
-    
+    text = state.get("resume_text", "").strip()
+    role = state.get("role", "Candidate").strip()
+    user_id = state.get("user_id")
+    key = (user_id, role.casefold(), sha256(text.encode()).digest())
+    if user_id is None:
+        return _analyze(text, role, user_id)
+    with _cache_lock:
+        now = monotonic()
+        for expired in [k for k, (expiry, _) in _cache.items() if expiry <= now]:
+            del _cache[expired]
+        if key in _cache:
+            log_event("resume_cache_hit")
+            return deepcopy(_cache[key][1])
+        if key in _pending:
+            raise InterviewError("in_progress", "This resume is already being analyzed. Please retry shortly.", 503, 5)
+        _pending.add(key)
+    try:
+        log_event("resume_cache_miss")
+        analysis = _analyze(text, role, user_id)
+        with _cache_lock:
+            if len(_cache) >= CACHE_SIZE:
+                del _cache[next(iter(_cache))]
+            _cache[key] = (monotonic() + CACHE_TTL, deepcopy(analysis))
+        return analysis
+    finally:
+        with _cache_lock:
+            _pending.discard(key)
+
+
+def _analyze(resume_text, role, user_id):
+    valid, reason = validate_is_resume(resume_text, call_llm)
+    if not valid:
+        raise InterviewError("invalid_resume", reason, 422)
     structured_data = parse_structured_resume(resume_text, role, call_llm)
     extracted_skills = structured_data.get("skills", [])
     extracted_projects = structured_data.get("projects", [])
-    
+
     top_10_skills = extracted_skills[:10] if extracted_skills else []
-    
+
     # Generate Resume Feedback
-    feedback_prompt = f"Review the following resume text and provide 2-3 concise sentences of constructive feedback on how the candidate can improve their resume for a {state.get('role', 'job')} role. Resume: {resume_text}"
-    resume_feedback = call_llm(feedback_prompt)
-    if not resume_feedback or "Fallback" in resume_feedback:
-        resume_feedback = "Ensure your resume clearly highlights your impact using metrics and aligns your skills with the job description."
-    
-    # ── ATS Scoring & AI Feedback ──
-    log_agent("ResumeAgent", "Generating ATS Score and detailed feedback")
+    feedback_prompt = f"Review the following resume text and provide 2-3 concise sentences of constructive feedback on how the candidate can improve their resume for a {role} role. Resume: {resume_text}"
+    resume_feedback = require_text(call_llm(feedback_prompt))
+
     ats_prompt = f"""
 Analyze the following resume for the target role of "{role}".
 Evaluate it based on these 5 criteria:
@@ -52,26 +88,16 @@ Resume Text:
 
 Output only the JSON, no markdown formatting or extra text.
 """
-    ats_response = call_llm(ats_prompt)
-    ats_data = {}
-    try:
-        # Clean potential markdown formatting
-        cleaned = ats_response.strip()
-        if cleaned.startswith("```json"):
-            cleaned = cleaned[7:]
-        elif cleaned.startswith("```"):
-            cleaned = cleaned[3:]
-        if cleaned.endswith("```"):
-            cleaned = cleaned[:-3]
-            
-        ats_data = json.loads(cleaned.strip())
-        
-        # Save to DB
-        save_resume_evaluation(user_id, role, ats_data)
-        log_agent("ResumeAgent", f"ATS scoring completed. Score: {ats_data.get('ats_score')}")
-    except Exception as e:
-        log_agent("ResumeAgent", f"Failed to parse or save ATS data: {e}")
-    
+    ats_data = response_object(call_llm(ats_prompt))
+    if any(type(ats_data.get(k)) not in (int, float) or not 0 <= ats_data[k] <= 100
+           for k in ("ats_score", "keyword_match_score")):
+        raise InterviewError("invalid_ats", "The AI returned incomplete resume scores. Please try again.")
+    if user_id is not None:
+        try:
+            save_resume_evaluation(user_id, role, ats_data)
+        except Exception as exc:
+            log_event("resume_save_failed", error_type=type(exc).__name__)
+
     return {
         "skills": top_10_skills,
         "extracted_skills": extracted_skills,

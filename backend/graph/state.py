@@ -3,6 +3,8 @@ from typing import Annotated, List, TypedDict, Optional
 
 class State(TypedDict, total=False):
     # ── Identity & Resume ────────────────────────────────
+    failure: Optional[dict]
+    resume_attempted: bool
     user_id: int
     resume_text: str
     structured_resume: dict
