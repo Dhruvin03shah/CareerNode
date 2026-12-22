@@ -47,7 +47,7 @@ def should_continue(state: dict) -> bool:
         return False
 
     # Always ask minimum
-    if n_asked < MIN_QUESTIONS:
+    if n_asked < MIN_QUESTIONS or (state.get("focus") == "balanced" and n_asked < 4):
         return True
 
     last3 = _last_n_scores(state, 3)

@@ -8,6 +8,10 @@ This file is the **single source of truth** for the CareerNode project. It conta
 
 ## Changelog
 
+- 2026-12-23 — Each focused interview uses category-specific questions and probes. Groq selects a topic by index for Technical, Behavioral and System Design. Balanced covers all four categories before optional probes. The room and evaluator use the active question category.
+
+- 2026-12-23 — Problem Solving uses a dedicated DSA question bank with adaptive difficulty and same-problem follow-ups. Other modes retain LLM question generation.
+
 - 2026-12-23 — Standard and streaming Groq calls now use `openai/gpt-oss-20b` by default. Set `GROQ_MODEL` to override it.
 
 | Date | Phase | What Changed |

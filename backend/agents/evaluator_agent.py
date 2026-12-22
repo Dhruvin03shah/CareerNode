@@ -140,10 +140,16 @@ def evaluator_agent(state: dict) -> dict:
 
     log_agent("EvaluatorAgent", f"Evaluating answer | duration={speaking_duration_s}s | confidence={confidence_data['level']}")
 
-    question = state.get("current_question", "")
+    question = (state.get("questions") or [state.get("current_question", "")])[-1]
+    focus = state.get("question_focus") or state.get("focus")
+    criterion = {
+        "behavioral": "Specific situation, personal actions, teamwork and outcomes (STAR)",
+        "system_design": "Architecture, data flow, reliability and justified trade-offs",
+        "problem_solving": "Algorithm correctness, edge cases and complexity analysis",
+    }.get(focus, "Technical accuracy and practical understanding")
     answer   = state.get("current_answer", "")
 
-    prompt = f"""You are a strict technical interviewer evaluating a candidate's answer.
+    prompt = f"""You are a strict interviewer evaluating a candidate's answer.
 
 Your job is to critically evaluate the answer — NOT to be lenient.
 
@@ -153,7 +159,7 @@ Your job is to critically evaluate the answer — NOT to be lenient.
 
 Score the answer based on:
 
-1. Technical Accuracy (0–10)
+1. {criterion} (0–10)
 2. Depth of Explanation (0–10)
 3. Clarity & Structure (0–10)
 4. Use of Examples / Real-world Thinking (0–10)
@@ -245,7 +251,11 @@ Answer:
         log_error("EvaluatorAgent", f"Error parsing evaluator response: {e}")
 
     # ── Detect topic ──────────────────────────────────────────────────
-    current_topic   = extract_topic(question)
+    current_topic = {
+        "behavioral": "Behavioral",
+        "system_design": "System Design",
+        "problem_solving": "Problem Solving",
+    }.get(focus, extract_topic(question))
     topics_covered  = list(state.get("topics_covered", []))
     topics_covered.append(current_topic)
 
@@ -268,7 +278,9 @@ Answer:
 
     # Decide whether to follow-up or move on
     should_follow_up = (
-        is_same_topic
+        # Cover all four categories before spending balanced turns on probes.
+        (state.get("focus") != "balanced" or len(state.get("questions", [])) >= 4)
+        and (state.get("question_focus") or is_same_topic)
         and (is_vague or is_short)
         and is_mid_score
         and follow_up_count < max_follow_ups

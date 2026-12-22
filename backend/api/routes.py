@@ -3,8 +3,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
 from backend.graph.workflow import run_graph
-from backend.tools.llm import stream_llm, call_llm
-from backend.agents.interview_agent import build_interview_prompt
+from backend.tools.llm import call_llm
 from backend.resume.parser import extract_resume_text, validate_is_resume
 from backend.tools.sarvam_stt import audio_to_text
 from backend.tools.sarvam_tts import text_to_speech
@@ -124,6 +123,8 @@ async def stream_answer(request: AnswerRequest, current_user: dict = Depends(get
         meta = {
             "scores":               new_state.get("scores", []),
             "questions":            new_state.get("questions", []),
+            "current_question":     new_state.get("current_question", ""),
+            "question_focus":       new_state.get("question_focus"),
             "answers":              new_state.get("answers", []),
             "feedback":             new_state.get("feedback", []),
             "speaking_feedback":    new_state.get("speaking_feedback", []),

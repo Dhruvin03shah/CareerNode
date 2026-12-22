@@ -15,10 +15,9 @@ import "../styles/theme.css"
 
 const CACHE_KEY = (email) => `careernode_profile_${email ?? "guest"}`
 
-// Interview focus — actually steers what the AI asks (folded into the
-// role context sent to the backend, so it changes the generated questions).
+// IDs match the backend interview categories.
 const FOCUS_OPTIONS = [
-  { id: "balanced",        label: "Balanced",     icon: Layers,  hint: "A well-rounded mix of technical, behavioral & problem-solving questions" },
+  { id: "balanced",        label: "Balanced",     icon: Layers,  hint: "Technical, behavioral, problem solving and system design" },
   { id: "technical",       label: "Technical",    icon: Code2,   hint: "Deep dive into core concepts, tools & hands-on implementation" },
   { id: "system_design",   label: "System Design",icon: Network, hint: "Architecture, scalability, trade-offs & real-world design" },
   { id: "behavioral",      label: "Behavioral",   icon: Users,   hint: "Leadership, teamwork & communication using the STAR method" },
@@ -418,6 +417,8 @@ function LiveInterviewPhase({ initialData, role, company }) {
           <span>{role}</span>
           <span style={{ color: "var(--line)" }}>/</span>
           <span>{company}</span>
+          <span style={{ color: "var(--line)" }}>/</span>
+          <span>{FOCUS_OPTIONS.find(option => option.id === interviewState.question_focus)?.label || "Balanced"}</span>
           <span style={{ color: "var(--line)" }}>/</span>
           <span style={{ padding: "3px 8px", border: "1px solid var(--line)", color: "var(--ink)" }}>{(difficulty || "medium").toUpperCase()}</span>
           <span style={{ color: "var(--line)" }}>/</span>
