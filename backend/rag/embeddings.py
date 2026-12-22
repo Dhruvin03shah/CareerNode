@@ -1,24 +1,45 @@
-import numpy as np
-from sentence_transformers import SentenceTransformer
+import json
+import os
+import time
+import urllib.error
+import urllib.request
 
-# Use local sentence-transformers model (no API key needed)
-_model = None
+import numpy as np
+from dotenv import load_dotenv
+
+load_dotenv(override=True)
+
+URL = ("https://generativelanguage.googleapis.com/v1beta/"
+       "models/gemini-embedding-001:embedContent")
+
 
 def get_embedding(text: str):
-    """Returns the embedding vector for a given text using local model."""
-    global _model
-    if _model is None:
+    """Returns the embedding vector for a given text, or None on failure."""
+    key = os.getenv("GEMINI_API_KEY")
+    if not key:
+        print("Embedding error: GEMINI_API_KEY is not set")
+        return None
+
+    body = json.dumps({
+        "content": {"parts": [{"text": text}]},
+        "outputDimensionality": 768,
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        URL, data=body,
+        headers={"Content-Type": "application/json", "x-goog-api-key": key},
+    )
+
+    for attempt in range(4):
         try:
-            _model = SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')
-            print("✓ Loaded sentence-transformers model")
+            with urllib.request.urlopen(request, timeout=30) as response:
+                values = json.load(response)["embedding"]["values"]
+            return np.array(values, dtype="float32")
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < 3:  # rate limit: wait and retry
+                time.sleep(15 * (attempt + 1))
+                continue
+            print(f"Embedding error: {e} {e.read().decode()}")
+            return None
         except Exception as e:
             print(f"Embedding error: {e}")
             return None
-    
-    try:
-        embedding = _model.encode(text, convert_to_numpy=True)
-        # Ensure output is 384 dimensions (all-MiniLM-L6-v2 output size)
-        return np.array(embedding, dtype="float32")
-    except Exception as e:
-        print(f"Embedding error: {e}")
-        return None
