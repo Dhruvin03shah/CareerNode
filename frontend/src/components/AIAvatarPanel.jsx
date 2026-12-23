@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Mic, Loader2, ChevronRight, User } from "lucide-react"
+import { questionAudioCache } from "../lib/questionAudio"
 import { API_BASE, authHeaders } from "../lib/api"
 
 // Drop a headshot in frontend/public/ named interviewer.(jpg|jpeg|png|webp)
@@ -38,27 +39,8 @@ let currentAudio = null
 // Bumped on every cancelSpeech() so an in-flight speakText() knows to bail out.
 let speechToken = 0
 
-/** Split text into speakable chunks. The FIRST chunk is just the opening sentence so
- *  synthesis is fast and speech starts almost immediately; the rest are grouped larger
- *  (~220 chars) to keep the request count low. */
-function chunkForSpeech(text, maxLen = 220) {
-  const sentences = (text || "").trim().match(/[^.!?]+[.!?]+|\S[^.!?]*$/g) || []
-  const chunks = []
-  let buf = ""
-  sentences.forEach((s, idx) => {
-    const seg = s.trim()
-    if (!seg) return
-    // Opening sentence on its own → fastest possible time-to-first-word.
-    if (idx === 0) { chunks.push(seg); return }
-    if (buf && (buf.length + seg.length + 1) > maxLen) { chunks.push(buf); buf = seg }
-    else buf = buf ? `${buf} ${seg}` : seg
-  })
-  if (buf) chunks.push(buf)
-  return chunks
-}
-
-/** Fetch one chunk of Sarvam TTS audio as a playable object URL (or null on failure). */
-async function fetchTTS(text) {
+// The server splits only when a request exceeds the voice provider limit.
+const fetchTTS = questionAudioCache(async text => {
   try {
     const res = await fetch(`${API_BASE}/text-to-speech`, {
       method: "POST",
@@ -66,11 +48,12 @@ async function fetchTTS(text) {
       body: JSON.stringify({ text }),
     })
     if (!res.ok) return null
-    return URL.createObjectURL(await res.blob())
+    const blob = await res.blob()
+    return blob.size ? blob : null
   } catch {
     return null
   }
-}
+})
 
 /** Play one audio URL to completion. Resolves true if it played, false on error. */
 function playUrl(url) {
@@ -78,47 +61,28 @@ function playUrl(url) {
     const audio = new Audio(url)
     currentAudio = audio
     const cleanup = () => { if (currentAudio === audio) currentAudio = null }
+    audio.onabort = () => { cleanup(); resolve(false) }
     audio.onended = () => { cleanup(); resolve(true) }
     audio.onerror = () => { cleanup(); resolve(false) }
     audio.play().catch(() => { cleanup(); resolve(false) })
   })
 }
 
-/**
- * Speak text with Sarvam AI TTS, sentence-by-sentence with look-ahead prefetch so
- * playback starts within ~1s and never skips the middle. Falls back to the browser
- * voice for any chunk Sarvam can't deliver. Signature unchanged for callers.
- */
-export async function speakText(text, onStart, onEnd) {
-  cancelSpeech()                 // stop anything already talking
-  const myToken = ++speechToken  // claim this run; a later cancel invalidates it
-
-  const chunks = chunkForSpeech(text)
-  if (!chunks.length) { onEnd?.(); return }
-
-  // Kick off the first synthesis immediately, then prefetch each next chunk while the
-  // current one plays.
-  let nextUrl = fetchTTS(chunks[0])
-  let announced = false
-
-  for (let i = 0; i < chunks.length; i++) {
-    const url = await nextUrl
-    if (myToken !== speechToken) return           // cancelled while synthesizing
-    nextUrl = i + 1 < chunks.length ? fetchTTS(chunks[i + 1]) : null
-
-    if (!announced) { onStart?.(); announced = true }
-
-    if (url) {
-      const ok = await playUrl(url)
-      URL.revokeObjectURL(url)
-      if (myToken !== speechToken) return         // cancelled during playback
-      if (!ok) await browserSpeak(chunks[i])      // this chunk failed → browser voice
-    } else {
-      await browserSpeak(chunks[i])               // synthesis failed → browser voice
-      if (myToken !== speechToken) return
-    }
+export async function speakText(text, onStart, onEnd, isQuestion = false) {
+  cancelSpeech()
+  const myToken = speechToken
+  if (!text?.trim()) { onEnd?.(); return }
+  const blob = await fetchTTS(text.trim(), isQuestion)
+  if (myToken !== speechToken) return
+  onStart?.()
+  let played = false
+  if (blob) {
+    const url = URL.createObjectURL(blob)
+    try { played = await playUrl(url) }
+    finally { URL.revokeObjectURL(url) }
   }
-
+  if (myToken !== speechToken) return
+  if (!played) await browserSpeak(text)
   if (myToken === speechToken) onEnd?.()
 }
 

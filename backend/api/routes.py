@@ -9,7 +9,9 @@ from starlette.concurrency import run_in_threadpool
 import asyncio
 from backend.resume.parser import extract_resume_text
 from backend.tools.sarvam_stt import audio_to_text
-from backend.tools.sarvam_tts import text_to_speech
+from backend.tools.sarvam_tts import text_to_speech, MODEL, DEFAULT_LANGUAGE
+from backend.agents.interview_agent import PUBLIC_QUESTIONS
+from functools import lru_cache
 from backend.tools.auth import get_current_user
 import json, io
 from backend.tools.logger import log_api, log_error, log_event
@@ -218,12 +220,25 @@ class TTSRequest(BaseModel):
     speaker: Optional[str] = None
 
 
+@lru_cache(maxsize=24)
+def _question_audio(text, speaker, language, model):
+    audio = text_to_speech(text, speaker=speaker, language=language)
+    if not audio:
+        # functools does not cache raised exceptions.
+        raise HTTPException(status_code=502, detail="TTS unavailable")
+    return audio
+
+
 @router.post("/text-to-speech")
 async def text_to_speech_route(body: TTSRequest, current_user: dict = Depends(get_current_user)):
     """Synthesize the interviewer's voice via Sarvam AI. Returns WAV audio, or 502
     so the frontend can fall back to the browser's built-in speech."""
     log_api("/text-to-speech", f"TTS request ({len(body.text)} chars)")
-    audio = text_to_speech(body.text, speaker=body.speaker or "anushka")
+    speaker = body.speaker or "anushka"
+    if body.text in PUBLIC_QUESTIONS:
+        audio = await run_in_threadpool(_question_audio, body.text, speaker, DEFAULT_LANGUAGE, MODEL)
+    else:
+        audio = await run_in_threadpool(text_to_speech, body.text, speaker=speaker)
     if not audio:
         raise HTTPException(status_code=502, detail="TTS unavailable")
     return StreamingResponse(io.BytesIO(audio), media_type="audio/wav")

@@ -149,6 +149,11 @@ def evaluator_agent(state: dict) -> dict:
     }.get(focus, "Technical accuracy and practical understanding")
     answer   = state.get("current_answer", "")
 
+    probes = {
+        "behavioral": "1 personal actions, 2 impact and lessons",
+        "system_design": "1 bottlenecks, 2 recovery from outages",
+        "problem_solving": "1 example and edge case, 2 time and space complexity",
+    }.get(focus, "1 concrete example, 2 testing and verification")
     context = ""
     if state.get("depth_level"):
         context = json.dumps(list(zip(state.get("questions", [])[:-1], state.get("answers", [])[:-1]))[-2:])
@@ -167,6 +172,7 @@ Return only a JSON object with these keys:
 "assessment": one or two short sentences identifying a specific claim or omission and explaining why
 it is correct, incorrect or incomplete. If no answer was given, say so directly.
 "improvement": one concrete correction, worked example or useful extension, in one short sentence.
+"probe": number identifying the most useful follow-up for missing detail ({probes}), or 0 if none,
 "speaking_feedback": an array of brief delivery observations, empty if none.
 Use plain language suitable for speech. Do not ask another question or use markdown.
 Previous turns for follow-up context only: {context}
@@ -217,12 +223,13 @@ Answer: {json.dumps(answer)}
     is_same_topic   = (current_topic == prev_topic) or (not prev_topic)
     max_follow_ups  = 2
 
+    probe = review.get("probe") if review.get("probe") in (1, 2) else 0
     # Decide whether to follow-up or move on
     should_follow_up = (
         # Cover all four categories before spending balanced turns on probes.
         (state.get("focus") != "balanced" or len(state.get("questions", [])) >= 4)
         and (state.get("question_focus") or is_same_topic)
-        and (is_vague or is_short)
+        and (is_vague or is_short or probe)
         and is_mid_score
         and follow_up_count < max_follow_ups
     )
@@ -239,7 +246,7 @@ Answer: {json.dumps(answer)}
     result = {
         "scores":           [score],
         "answer_review":    {"verdict": verdict, "score": score, "assessment": assessment,
-                             "improvement": improvement},
+                             "improvement": improvement, "probe": probe},
         "feedback":         [feedback],
         "speaking_feedback":[speaking_feedback_list],
         "current_topic":    current_topic,

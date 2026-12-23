@@ -1,5 +1,6 @@
 """Voice-friendly problems for the Problem Solving interview."""
 import random
+from backend.agents.adaptive_logic import select_probe
 
 
 PROBLEMS = {
@@ -42,6 +43,14 @@ PROBLEMS = {
 }
 
 
+GREETING = "Welcome! Let's start with a problem. "
+PROMPTS = (
+    "How would you solve it, and what is the time complexity?",
+    "Can you walk through your algorithm on a small example, including an edge case?",
+    "What are the time and space costs of your solution, and why?",
+)
+
+
 def dsa_question(state, difficulty):
     history = state.get("questions", [])
     depth = state.get("depth_level", 0)
@@ -50,15 +59,10 @@ def dsa_question(state, difficulty):
         for pool in PROBLEMS.values():
             for problem in pool:
                 if problem in history[-1]:
-                    probe = (
-                        "Can you walk through your algorithm on a small example, including an edge case?"
-                        if depth == 1 else
-                        "What are the time and space costs of your solution, and why?"
-                    )
-                    return f"{problem} {probe}"
+                    return select_probe(state, f"{problem} {PROMPTS[1]}", f"{problem} {PROMPTS[2]}")
 
     pool = PROBLEMS[difficulty]
     unused = [p for p in pool if not any(p in q for q in history)]
     problem = random.choice(unused or pool)
-    greeting = "Welcome! Let's start with a problem. " if not history else ""
-    return f"{greeting}{problem} How would you solve it, and what is the time complexity?"
+    greeting = GREETING if not history else ""
+    return f"{greeting}{problem} {PROMPTS[0]}"

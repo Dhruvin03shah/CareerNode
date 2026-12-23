@@ -105,3 +105,13 @@ def compute_difficulty(state: dict) -> str:
     if avg >= 5.0:
         return "medium"
     return "easy"
+
+
+def select_probe(state, first, second):
+    """Use the evaluator's suggested gap while keeping both probes on topic."""
+    history = state.get("questions", [])
+    if first in history:
+        return second
+    if second in history:
+        return first
+    return second if state.get("answer_review", {}).get("probe") == 2 else first

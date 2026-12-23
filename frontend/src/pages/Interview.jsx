@@ -284,7 +284,8 @@ function LiveInterviewPhase({ initialData, role, company }) {
       () => {
         setIsSpeaking(false)
         setIsListening(true) // auto-start mic after AI finishes
-      }
+      },
+      true, // Only bank questions may reuse speech audio.
     )
   }
 

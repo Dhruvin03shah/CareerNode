@@ -7,8 +7,7 @@ from backend.agents.evaluator_agent import evaluator_agent
 
 
 class FocusTests(TestCase):
-    @patch("backend.agents.interview_agent.call_llm", return_value="Why DistilBERT?")
-    def test_invalid_selection_stays_in_category(self, llm):
+    def test_local_selection_stays_in_category(self):
         for mode, pool in TOPICS.items():
             history = []
             for i in range(10):
@@ -21,22 +20,22 @@ class FocusTests(TestCase):
                 self.assertNotIn("DistilBERT", question)
                 history.append(question)
 
-    @patch("backend.agents.interview_agent.call_llm", return_value="1")
-    def test_probes_keep_topic(self, llm):
+    def test_probes_keep_topic(self):
         for mode, pool in TOPICS.items():
             state = dict(focus=mode, questions=[])
             for depth in range(3):
                 state["depth_level"] = depth
                 question = interview_agent(state)["current_question"]
                 state["questions"].append(question)
-                self.assertIn(pool[1], question)
+                if not depth:
+                    topic = next(t for t in pool if t in question)
+                self.assertIn(topic, question)
                 if depth:
-                    self.assertEqual(question, TEMPLATES[mode][2+depth].format(pool[1]))
-        self.assertEqual(llm.call_count, 3)
+                    self.assertEqual(question, TEMPLATES[mode][2+depth].format(topic))
+
 
     @patch("backend.agents.evaluator_agent.call_llm", return_value='{"score":6,"assessment":"The idea is incomplete.","improvement":"Add detail."}')
-    @patch("backend.agents.interview_agent.call_llm", return_value="0")
-    def test_balanced_rotation_and_scoring(self, selector, grader):
+    def test_balanced_rotation_and_scoring(self, grader):
         state = dict(focus="balanced", questions=[], current_answer="Just some basic ideas")
         for mode in ROTATION:
             result = interview_agent(state)
@@ -54,3 +53,16 @@ class FocusTests(TestCase):
         self.assertEqual(interview_agent(state)["question_focus"], "technical")
         self.assertTrue(should_continue(dict(focus="balanced", questions=["a","b","c"],
                                              scores=[9,9,9], topics_covered=list(ROTATION[:3]))))
+
+    def test_local_ranking_uses_role_and_skill(self):
+        for role, skill in [("Data Analyst", "SQL"), ("Frontend Developer", "React")]:
+            result = interview_agent(dict(role=role, skills=[skill], focus="technical"))
+            self.assertIn(skill, result["current_question"])
+
+    def test_probe_suggestion_stays_on_topic_and_does_not_repeat(self):
+        state = dict(focus="problem_solving", questions=[], answer_review={"probe": 2})
+        for depth in (0, 1, 2):
+            state["depth_level"] = depth
+            state["questions"].append(interview_agent(state)["current_question"])
+        self.assertIn("space costs", state["questions"][1])
+        self.assertIn("edge case", state["questions"][2])

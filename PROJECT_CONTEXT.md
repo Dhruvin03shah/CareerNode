@@ -8,6 +8,8 @@ This file is the **single source of truth** for the CareerNode project. It conta
 
 ## Changelog
 
+- 2026-12-23 ? Interview startup validates the document then extracts and scores it in one combined Groq call. Successful analyses are cached in memory and PostgreSQL (seven days, user + normalized role + versioned content hash). Expired rows are removed on subsequent analysis writes. Local topic ranking uses role, skills, recent questions and weak topics. Evaluation can suggest a bank follow-up. Speech uses one browser request per utterance, with server-side splitting for long text. Only predefined question audio is shared across users, with bounded caches in the browser and server.
+
 - 2026-12-23 ? Each answer gets a spoken and written content review before manual advancement to the next question or results. Delivery confidence is separate from the content score.
 
 - 2026-12-23 ? Live browser captions appear below the webcam during recording. The submitted transcript replaces the preview after speech recognition finishes.

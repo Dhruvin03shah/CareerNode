@@ -7,7 +7,7 @@ from backend.agents.interview_agent import interview_agent
 
 
 class ProblemSolvingTests(unittest.TestCase):
-    @patch("backend.agents.interview_agent.call_llm")
+    @patch("backend.tools.llm.call_llm")
     def test_project_does_not_override_focus(self, prompt):
         state = dict(focus="problem_solving", role="Data Analyst", company="Amazon",
                      extracted_projects=[{"name": "TicketSense", "description": "DistilBERT"}])

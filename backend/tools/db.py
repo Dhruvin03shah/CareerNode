@@ -77,6 +77,15 @@ def setup_database():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS resume_analysis_cache (
+                    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    digest CHAR(64) NOT NULL,
+                    analysis JSONB NOT NULL,
+                    expires_at TIMESTAMPTZ NOT NULL,
+                    PRIMARY KEY (user_id, digest)
+                )
+            """)
             conn.commit()
     except Exception as e:
         print(f"Error setting up table: {e}")
@@ -167,7 +176,28 @@ def create_user(email: str, password_hash: str, name: str):
         conn.close()
 
 
-def save_resume_evaluation(user_id: int, role: str, ats_data: dict):
+def load_resume_analysis(user_id, digest):
+    """A missing cache (including first use on an older database) is a miss."""
+    conn = get_connection()
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT analysis FROM resume_analysis_cache
+                WHERE user_id = %s AND digest = %s AND expires_at > NOW()
+            """, (user_id, digest))
+            row = cur.fetchone()
+            return row[0] if row else None
+    except psycopg2.Error as exc:
+        from backend.tools.logger import log_event
+        log_event("resume_cache_read_failed", error_type=type(exc).__name__)
+        return None
+    finally:
+        conn.close()
+
+
+def save_resume_evaluation(user_id: int, role: str, ats_data: dict, digest=None, analysis=None):
     setup_database()
     conn = get_connection()
     if conn is None:
@@ -186,6 +216,14 @@ def save_resume_evaluation(user_id: int, role: str, ats_data: dict):
                     json.dumps(ats_data)
                 )
             )
+            if digest and analysis:
+                cur.execute("DELETE FROM resume_analysis_cache WHERE expires_at <= NOW()")
+                cur.execute("""
+                    INSERT INTO resume_analysis_cache (user_id, digest, analysis, expires_at)
+                    VALUES (%s, %s, %s, NOW() + INTERVAL '7 days')
+                    ON CONFLICT (user_id, digest) DO UPDATE
+                    SET analysis = EXCLUDED.analysis, expires_at = EXCLUDED.expires_at
+                """, (user_id, digest, json.dumps(analysis)))
             conn.commit()
             print("ATS Resume evaluation successfully saved to PostgreSQL.")
     except Exception as e:

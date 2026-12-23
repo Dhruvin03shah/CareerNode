@@ -18,7 +18,8 @@ def limited(period="TPD", wait="3600"):
                           json={"error": {"message": f"Rate limit reached ({period})"}})
 
 
-SUCCESS = ["YES", '{"skills":["SQL"]}', "Add numbers.", '{"ats_score":82,"keyword_match_score":75}']
+SUCCESS = ["YES", json.dumps({"skills": ["SQL"], "resume_feedback": "Add numbers.",
+                              "ats_data": {"ats_score": 82, "keyword_match_score": 75}})]
 
 
 class InterviewTests(unittest.TestCase):
@@ -38,6 +39,7 @@ class InterviewTests(unittest.TestCase):
         self.enterContext(patch.object(llm, "FALLBACK_MODELS", ""))
         self.enterContext(patch.object(llm, "_cooldowns", {}))
         self.enterContext(patch.object(resume_agent, "_cache", {}))
+        self.load = self.enterContext(patch.object(resume_agent, "load_resume_analysis", return_value=None))
         self.save = self.enterContext(patch.object(resume_agent, "save_resume_evaluation"))
         self.data = dict(resume_text="SQL analyst experience with dashboards " * 7,
                          role="Analyst", company="Example", focus="problem_solving")
@@ -61,7 +63,7 @@ class InterviewTests(unittest.TestCase):
         self.assertTrue(first.json()["questions"])
         self.data["company"] = "Another"
         self.assertEqual(self.start().status_code, 200)
-        self.assertEqual(len(self.models), 4)
+        self.assertEqual(len(self.models), 2)
         self.save.assert_called_once()
         self.user = 2
         self.assertEqual(self.start().status_code, 200)
@@ -69,7 +71,7 @@ class InterviewTests(unittest.TestCase):
         self.assertEqual(self.start().status_code, 200)
         self.data["resume_text"] += " changed"
         self.assertEqual(self.start().status_code, 200)
-        self.assertEqual(len(self.models), 16)
+        self.assertEqual(len(self.models), 8)
 
     def test_daily_during_parsing_terminates_and_cools_down(self):
         self.replies = ["YES", limited()]
@@ -100,7 +102,7 @@ class InterviewTests(unittest.TestCase):
         self.replies = [limited()] + SUCCESS
         response = self.start()
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(self.models, [llm.GROQ_MODEL] + ["backup"] * 4)
+        self.assertEqual(self.models, [llm.GROQ_MODEL] + ["backup"] * 2)
 
     def test_empty_invalid_or_missing_skills_stops(self):
         for value in ("", None, "Dummy response.", "not JSON", '{"skills":[]}'):
@@ -113,7 +115,7 @@ class InterviewTests(unittest.TestCase):
         self.assertFalse(resume_agent._cache)
 
     def test_failed_ats_then_clean_retry(self):
-        self.replies = SUCCESS[:-1] + [" "] + SUCCESS
+        self.replies = SUCCESS[:-1] + ['{"skills":["SQL"],"ats_data":{}}'] + SUCCESS
         self.assertEqual(self.start().status_code, 502)
         self.save.assert_not_called()
         self.assertEqual(self.start().status_code, 200)
@@ -160,7 +162,7 @@ class InterviewTests(unittest.TestCase):
         self.replies = [limited("RPM", "0")] + SUCCESS
         response = self.start()
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(len(self.models), 5)
+        self.assertEqual(len(self.models), 3)
 
     def test_bad_key_no_retries(self):
         llm.FALLBACK_MODELS = "backup"
@@ -183,7 +185,7 @@ class InterviewTests(unittest.TestCase):
             self.assertEqual(self.start().status_code, 200)
             now.return_value += resume_agent.CACHE_TTL + 1
             self.assertEqual(self.start().status_code, 200)
-        self.assertEqual(len(self.models), 8)
+        self.assertEqual(len(self.models), 4)
 
     def test_interrupted_stream_does_not_replay(self):
         from types import SimpleNamespace
@@ -224,3 +226,41 @@ class InterviewTests(unittest.TestCase):
         response = self.api.post("/answer", json=dict(state=self.start().json(), answer="A response"))
         self.assertEqual(response.status_code, 502)
         self.assertIn("evaluation", response.json()["detail"])
+
+    def test_restart_uses_persistent_analysis(self):
+        self.replies = SUCCESS.copy()
+        self.assertEqual(self.start().status_code, 200)
+        self.load.return_value = self.save.call_args.args[-1]
+        resume_agent._cache.clear()
+        self.data["focus"] = "technical"
+        self.assertEqual(self.start().status_code, 200)
+        self.assertEqual(len(self.models), 2)
+        self.save.assert_called_once()
+
+    def test_ten_technical_answers_cost_thirteen_calls(self):
+        self.data["focus"] = "technical"
+        self.replies = SUCCESS.copy()
+        state = self.start().json()
+        with patch("backend.agents.learning_agent.save_interview"):
+            for i in range(10):
+                self.replies.append(json.dumps(dict(score=3, assessment="Incomplete", improvement="Add an example.")))
+                if i == 9:
+                    self.replies.append("- Practice SQL.")
+                response = self.api.post("/answer", json=dict(state=state, answer="Not sure"))
+                self.assertEqual(response.status_code, 200, response.text)
+                state = response.json()
+        self.assertEqual(len(self.models), 13)
+
+    def test_only_public_questions_share_audio(self):
+        from backend.api.routes import _question_audio
+        from backend.agents.interview_agent import interview_agent
+        _question_audio.cache_clear()
+        self.addCleanup(_question_audio.cache_clear)
+        question = interview_agent(dict(focus="technical"))["current_question"]
+        with patch("backend.api.routes.text_to_speech", return_value=b"audio") as synth:
+            for text in (question, question, "Personal feedback", "Personal feedback"):
+                response = self.api.post("/text-to-speech", json={"text": text})
+                self.assertEqual(response.content, b"audio")
+            self.assertEqual(synth.call_count, 3)
+            self.api.post("/text-to-speech", json={"text": question, "speaker": "other"})
+            self.assertEqual(synth.call_count, 4)
